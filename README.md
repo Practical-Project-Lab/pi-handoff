@@ -85,4 +85,16 @@ pi 안 명령: `/harness status | list | off | on`
 3. pi는 다른 방식으로 대체하지 않고 `handoff_ask`로 질문했다. "python3로 직접 실행해도 된다"고 답했다.
 4. pi가 `CUDA_VISIBLE_DEVICES=1 … python3 train.py --config-name config_ulsan seed=245`를 실행했다. 결과 파일에 `cuda_visible_devices: "1"`, `seed: 245`가 남았고, 보고는 한국어였다(GIR 전역 규칙).
 
+### Mac 개발 세션 하네스 (`repo_id=jinsu/mac-dev`)
+
+GPU·LLM 실험이 아닌 이 Mac의 omp 개발 세션 5개(에피소드 85개)를 rag 서버에 넣고, 그 기록으로 하네스를 만들어 올렸다.
+- **세션:** discordbot 대학원 공지 봇, Spring Boot 개발 원칙(AGENTS.md), Oracle Cloud·GitHub Actions 배포, omp 설정, Hermes·텔레그램 연동
+- **절차:** `run.py ingest --repo jinsu/mac-dev` → `handoff build --rag-url … --rag-repo jinsu/mac-dev` → `run.py publish`
+- **결과:** 전역 1개와 작업 하네스 10개(수정·개선, 신규 구현, 점검·진단, 배포·운영 …). 세션에 있던 토큰은 내보낼 때 가려진다(`<redacted>`).
+- **확인:** discordbot 사본에서 "테스트 돌려보고 실패하는 게 있으면 고쳐줘…"를 시켰다.
+  - 전역, 점검·진단, 수정·개선 하네스가 선택됐다.
+  - pi가 `uv run pytest`를 실행했고 39개가 모두 통과했다.
+  - 작업 디렉터리에 `.venv`를 만들지 않았다.
+- **한계:** 여러 프로젝트 세션을 한 범위로 합쳐서, 한 프로젝트에만 해당하는 규칙이 다른 작업에도 붙는다. 예를 들어 전역에 "프로젝트 이름은 `oracle`로 한다"가 들어갔다. 프로젝트별로 나누거나 사용자 검토에서 걸러야 한다.
+
 타입 검사: `npm install && npm run check`.
