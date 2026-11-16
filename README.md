@@ -41,6 +41,8 @@ python3 run.py build --project discordbot                      # 그 세션으�
 python3 run.py publish --project gir --workspace <handoff 작업공간>          # 이미 만든 handoff 작업공간을 올리기
 python3 run.py projects                                        # 프로젝트, 서버 상태, 하네스 수
 python3 run.py stop [--project discordbot]                     # rag 서버 정지 (데이터는 .data/projects/에 남음)
+python3 run.py --dev                                           # 개발 모드로 pi 실행 (아래 "모드")
+python3 run.py --shell                                         # pi 대신 같은 설정의 컨테이너 bash
 python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시"   # 이미지 재빌드, UI 없이 한 번
 ```
 
@@ -67,8 +69,42 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 | `HANDOFF_PROJECT_REPO` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: repo_id로 범위 지정 |
 | `HANDOFF_PROJECT_PATH` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: 경로로 범위 지정 |
 | `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 UI 없는 모드에서 실행 불가 핵심 단계가 있어도 시작 |
+| `HANDOFF_MODE` | `user` | `dev`면 개발 모드 |
 
-pi 안 명령: `/harness status | list | off | on`
+pi 안 명령: `/harness status | list | show | dev on | dev off | off | on`
+
+## 모드
+
+| | 사용자 모드 (기본) | 개발 모드 (`run.py --dev`, `HANDOFF_MODE=dev`, `/harness dev on`) |
+|---|---|---|
+| 하네스 적용 | 같음 | 같음 |
+| 화면 | 상태줄에 적용된 하네스 이름만 | 편집기 위 패널에 단계별 기록과 절차 체크리스트 (UI가 없으면 stderr에 `[handoff-dev]` 줄) |
+
+개발 모드에서 보여 주는 내용은 모두 확장 코드가 기계적으로 만든다. 모델에게 보고를 시키지 않고, 모델의 컨텍스트에도 들어가지 않는다.
+- **지시마다 단계:**
+  - ① `harness.list` 결과 수
+  - ② 선택된 하네스와 선택 이유 (선택 자체는 pi 모델 호출 1번)
+  - ③ `harness.get`: 버전, 단계 수, 활성 규칙 수
+  - ④ 바이너리 확인 결과
+  - ⑤ 시스템 프롬프트에 붙인 글자 수 (`/harness show`로 전문 확인)
+  - ⑥ 실행 불가 핵심 단계에서 진행·중단 여부
+  - 각 단계의 소요 시간
+- **실행 중:** pi의 도구 호출마다 절차 단계로 분류해 하네스 절차를 ✓로 체크하고, 절차에 없는 단계는 따로 센다. 분류 규칙은 handoff가 하네스를 만들 때 쓰는 카탈로그(`abstraction.DEFAULT_STEPS`)와 같다(`extension/dev.ts`).
+- **끝날 때:** 도구 호출 수, 수행하지 않은 핵심 단계, 하네스 밖 단계
+
+예 (discordbot, "테스트 돌리고 결과만 알려줘. 코드는 고치지 마", `-p` 모드 stderr):
+```
+[handoff-dev] ① harness.list: 8개 (전역 1, 작업 7) · 15ms
+[handoff-dev] ② 선택 (gpt-6-luna): 동작 검증·모니터링 — 코드를 수정하지 않고 테스트를 실행해 결과를 확인해 달라는 요청입니다. · 3293ms
+[handoff-dev] ③ harness.get: 전역 v1 (단계 0, 규칙 2/2), 동작 검증·모니터링 v1 (단계 2, 규칙 4/4) · 10ms
+[handoff-dev] ④ 환경 확인: 필요한 바이너리 없음 · 0ms
+[handoff-dev] ⑤ 적용: 시스템 프롬프트에 1,450자 추가 (/harness show)
+[handoff-dev] 도구 bash → 테스트 실행
+[handoff-dev] 핵심 단계 미수행: 결과 확인
+[handoff-dev] 하네스 밖 단계: 코드 읽기 ×3, 테스트 실행 ×1
+```
+
+docker로 직접 띄울 때는 `-e HANDOFF_MODE=dev`를 더한다.
 
 ## 동작 세부
 - **선택:** 지시마다 `harness.list`로 받은 작업 하네스 중 맞는 것을 pi의 현재 모델이 고른다. 기준은 주된 작업 종류 하나이고, 지시가 다른 종류 작업을 별도 단계로 요구할 때만 더 고른다. 전역 하네스는 항상 붙인다.
