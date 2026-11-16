@@ -13,11 +13,14 @@
  *   HANDOFF_PROJECT_REPO  only for a server shared by several projects: scope by repo_id (owner/name)
  *   HANDOFF_PROJECT_PATH  only for a server shared by several projects: scope by project path
  *   HANDOFF_AUTO_APPROVE  "1": without a UI (pi -p / json mode) start even if a core step's binary is missing
+ *   HANDOFF_MODE          "dev": developer mode (dev.ts) — each stage and every procedure step shown, mechanically;
+ *                         default "user". Switch at runtime with `/harness dev on|off`.
  */
 
 import { complete, type Message } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
+import { DevView } from "./dev.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
@@ -117,8 +120,8 @@ const SELECT_PROMPT = `사용자 지시를 아래 작업 종류(하네스) 중 �
 - 어느 것도 맞지 않으면 빈 배열.
 JSON만 출력: {"ids": ["..."], "reason": "..."}`;
 
-async function selectTasks(ctx: ExtensionContext, instruction: string, tasks: Summary[]): Promise<string[]> {
-	if (!tasks.length) return [];
+async function selectTasks(ctx: ExtensionContext, instruction: string, tasks: Summary[]): Promise<{ ids: string[]; reason: string }> {
+	if (!tasks.length) return { ids: [], reason: "작업 하네스 없음" };
 	if (!ctx.model) throw new Error("pi에 선택된 모델이 없어 하네스를 고를 수 없습니다");
 	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
 	if (!auth.ok || !auth.apiKey) throw new Error(auth.ok ? `${ctx.model.provider} API 키가 없습니다` : auth.error);
@@ -139,7 +142,8 @@ async function selectTasks(ctx: ExtensionContext, instruction: string, tasks: Su
 	const known = new Set(tasks.map((t) => t.id));
 	const parsed: unknown = JSON.parse(json[0]);
 	const ids = parsed && typeof parsed === "object" && "ids" in parsed ? parsed.ids : undefined;
-	return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && known.has(id)) : [];
+	const reason = parsed && typeof parsed === "object" && "reason" in parsed ? String(parsed.reason) : "";
+	return { ids: Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && known.has(id)) : [], reason };
 }
 
 // ---- rendering a harness for pi ---------------------------------------------------------------------------------------
@@ -213,6 +217,8 @@ function render(harnesses: Harness[], missing: Set<string>): string {
 export default function piHandoff(pi: ExtensionAPI) {
 	let current: Applied | undefined;
 	let enabled = true;
+	let devMode = env.HANDOFF_MODE === "dev";
+	let dev: DevView | undefined; // the instruction being worked on, in developer mode
 
 	const confirm = (ctx: ExtensionContext, title: string, message: string) =>
 		ctx.hasUI ? ctx.ui.confirm(title, message) : Promise.resolve(autoApprove);
@@ -227,25 +233,38 @@ export default function piHandoff(pi: ExtensionAPI) {
 	}
 
 	async function prepare(ctx: ExtensionContext, instruction: string): Promise<Applied> {
+		let t = Date.now();
+		const ms = () => `${Date.now() - t}ms${((t = Date.now()), "")}`;
 		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() }, ctx.signal);
 		const tasks = summaries.filter((s) => s.scope === "task");
+		dev?.stage(`① harness.list: ${summaries.length}개 (전역 ${summaries.length - tasks.length}, 작업 ${tasks.length}) · ${ms()}`);
 		const picked = await selectTasks(ctx, instruction, tasks);
-		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked];
+		const names = picked.ids.map((id) => tasks.find((s) => s.id === id)?.name ?? id);
+		dev?.stage(`② 선택 (${ctx.model?.id ?? "?"}): ${names.join(", ") || "없음"} — ${picked.reason.slice(0, 120)} · ${ms()}`);
+		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked.ids];
 		const harnesses = ids.length ? (await callTool<{ harnesses: Harness[] }>("harness.get", { ids }, ctx.signal)).harnesses : [];
-		const required = harnesses.flatMap((h) => h.procedure.flatMap((s) => s.requires ?? []));
+		dev?.stage(`③ harness.get: ${harnesses.map((h) => `${h.name} v${h.version} (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`).join(", ") || "없음"} · ${ms()}`);
+		const required = [...new Set(harnesses.flatMap((h) => h.procedure.flatMap((s) => s.requires ?? [])))];
 		const missing = await missingBinaries(required, ctx.cwd);
-		return { instruction, harnesses, missing, context: render(harnesses, new Set(missing)) };
+		dev?.stage(`④ 환경 확인: ${required.length ? required.map((r) => `${r}${missing.includes(r) ? " ✗" : " ✓"}`).join(", ") : "필요한 바이너리 없음"} · ${ms()}`);
+		const context = render(harnesses, new Set(missing));
+		dev?.stage(`⑤ 적용: 시스템 프롬프트에 ${context.length.toLocaleString()}자 추가 (/harness show)`);
+		dev?.applied(harnesses, missing);
+		return { instruction, harnesses, missing, context };
 	}
 
 	pi.on("input", async (event, ctx) => {
 		if (!enabled || event.source === "extension" || event.text.startsWith("/")) return { action: "continue" };
 		current = undefined;
+		dev = devMode ? new DevView(ctx) : undefined;
+		dev?.start(event.text);
 		ctx.ui.setStatus("handoff", "handoff: 하네스 요청 중…");
 		let applied: Applied;
 		try {
 			applied = await prepare(ctx, event.text);
 		} catch (e) {
 			ctx.ui.setStatus("handoff", "handoff: 오류");
+			dev?.stage(`✗ 오류: ${(e as Error).message}`);
 			ctx.ui.notify(`rag 서버에서 하네스를 받지 못했습니다. 하네스 없이 진행합니다: ${(e as Error).message}`, "error");
 			return { action: "continue" };
 		}
@@ -259,6 +278,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 		);
 		if (blocked.length) {
 			const go = await confirm(ctx, "handoff: 지금 환경에서 실행할 수 없는 핵심 단계", `${blocked.join("\n")}\n\n다른 방식으로 대체하지 않고 그대로 진행할까요?`);
+			dev?.stage(`⑥ 실행 불가 핵심 단계 확인: ${go ? "진행" : "중단"} (${blocked.join("; ")})`);
 			if (!go) {
 				ctx.ui.notify("시작하지 않았습니다. 환경을 고친 뒤 다시 지시하세요.", "warning");
 				return { action: "handled" };
@@ -277,6 +297,15 @@ export default function piHandoff(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event) => {
 		if (!current) return;
 		return { systemPrompt: `${event.systemPrompt}\n\n${current.context}` };
+	});
+
+	// developer mode: every tool call checked against the harness procedure, then a summary
+	pi.on("tool_call", async (event) => {
+		dev?.toolCall(event.toolName, event.input);
+	});
+
+	pi.on("agent_end", async () => {
+		dev?.finish();
 	});
 
 	pi.registerTool({
@@ -298,7 +327,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("harness", {
-		description: "handoff: status | list | off | on",
+		description: "handoff: status | list | show | dev on|off | off | on",
 		handler: async (args, ctx) => {
 			const sub = args.trim() || "status";
 			if (sub === "off" || sub === "on") {
@@ -308,12 +337,18 @@ export default function piHandoff(pi: ExtensionAPI) {
 			} else if (sub === "list") {
 				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() });
 				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
+			} else if (sub === "show") {
+				ctx.ui.notify(current?.context ?? "이번 지시에 적용된 하네스가 없습니다.", "info");
+			} else if (sub === "dev on" || sub === "dev off") {
+				devMode = sub === "dev on";
+				if (!devMode) ctx.ui.setWidget("handoff-dev", undefined);
+				ctx.ui.notify(`개발 모드 ${devMode ? "켜짐: 다음 지시부터 단계별로 표시" : "꺼짐"}`, "info");
 			} else if (sub === "status") {
 				const msg = current
 					? `적용 중: ${current.harnesses.map((h) => `${h.name} v${h.version}`).join(", ")}` +
 						(current.missing.length ? `\n이 환경에 없는 바이너리: ${current.missing.join(", ")}` : "")
 					: "이번 지시에 적용된 하네스가 없습니다.";
-				ctx.ui.notify(`${msg}\n서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
+				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
 				ctx.ui.notify(`알 수 없는 하위 명령: ${sub}`, "warning");
 			}

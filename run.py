@@ -11,6 +11,7 @@ unless --project says otherwise.
     python3 run.py publish --project NAME --workspace <dir>      # NAME's harnesses from an existing handoff workspace
     python3 run.py projects                                      # projects and their servers
     python3 run.py stop [--project NAME]                         # stop rag servers (data stays in .data/projects/)
+    python3 run.py --dev                                         # developer mode: every stage and step shown (no model)
     python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시"   # args after -- go to pi
 
 Containers (network `pi-handoff`):
@@ -28,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -38,6 +40,7 @@ ROOT = Path(__file__).resolve().parent
 PROJECTS = ROOT / ".data" / "projects"
 PI_IMAGE, RAG_IMAGE, NETWORK = "pi-handoff", "pi-handoff-rag", "pi-handoff"
 RAG_PORT = 8765
+LOGIN_PORT = 1455  # pi's ChatGPT OAuth redirect (http://localhost:1455/auth/callback)
 RAG_SRC = Path(os.environ.get("RAG_DB_SRC", ROOT.parent / "rag_db")).expanduser()
 HANDOFF_SRC = Path(os.environ.get("HANDOFF_SRC", ROOT.parent / "handoff")).expanduser()  # harness generation (experiments)
 DEFAULT_PI_ARGS = ["--provider", "openai-codex", "--model", "gpt-6-luna"]
@@ -192,10 +195,16 @@ def pi_command(project: str, workdir: Path, env: dict[str, str], pi_args: list[s
     handoff_env["HANDOFF_SERVER_URL"] = f"http://{container(project)}:{RAG_PORT}/mcp"
     tty = "-it" if sys.stdin.isatty() and sys.stdout.isatty() else "-i"
     cmd = ["docker", "run", "--rm", tty, "--network", NETWORK, "-w", str(workdir), "-v", f"{workdir}:{workdir}",
-           "-v", f"{pi_home}:/root/.pi", "-p", "127.0.0.1:1455:1455",  # /login OAuth callback
+           "-v", f"{pi_home}:/root/.pi",
            # uv: downloaded Pythons and packages survive across runs; the project's venv lives in the volume, not in
            # the mounted checkout (a Linux .venv there would clobber the host's)
            "-v", "pi-handoff-uv:/root/.local/share/uv", "-v", "pi-handoff-cache:/root/.cache"]
+    # /login OAuth callback; only one pi can hold the port (later ones paste the redirect URL into /login instead)
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", LOGIN_PORT)) != 0:
+            cmd += ["-p", f"127.0.0.1:{LOGIN_PORT}:{LOGIN_PORT}"]
+        else:
+            print(f"{LOGIN_PORT} 포트를 다른 pi가 쓰는 중: /login은 리다이렉트 URL을 붙여 넣는 방식으로 된다", file=sys.stderr)
     venv = f"/root/.local/share/uv/project-envs/{workdir.name}-{hashlib.sha256(str(workdir).encode()).hexdigest()[:8]}"
     for kv in git_identity() + [f"UV_PROJECT_ENVIRONMENT={venv}"] + [f"{k}={v}" for k, v in handoff_env.items()]:
         cmd += ["-e", kv]
@@ -212,6 +221,7 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--rebuild", action="store_true", help="이미지를 다시 빌드")
     ap.add_argument("--auto-approve", action="store_true", help="UI 없는 -p 모드용: 실행 불가 핵심 단계가 있어도 시작")
     ap.add_argument("--shell", action="store_true", help="pi 대신 같은 설정의 컨테이너에서 bash를 연다")
+    ap.add_argument("--dev", action="store_true", help="개발 모드: 하네스 선택 단계와 절차 진행을 기계적으로 표시")
     ap.add_argument("pi_args", nargs=argparse.REMAINDER, help="-- 뒤의 인자는 pi에 그대로 (기본: --provider openai-codex --model gpt-6-luna)")
     args = ap.parse_args(argv)
     if args.pi_args and args.pi_args[0] != "--":
@@ -230,6 +240,8 @@ def main_pi(argv: list[str]) -> None:
     env = dict(os.environ)
     if args.auto_approve:
         env["HANDOFF_AUTO_APPROVE"] = "1"
+    if args.dev:
+        env["HANDOFF_MODE"] = "dev"
     cmd = pi_command(project, workdir, env, pi_args, shell=args.shell)
     print(f"프로젝트: {project}  ({container(project)})", file=sys.stderr)
     print("$", " ".join(cmd), file=sys.stderr)
