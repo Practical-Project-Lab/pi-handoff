@@ -182,7 +182,7 @@ def git_identity() -> list[str]:
     return [f"GIT_{who}_{what}={value}" for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", name), ("EMAIL", email))]
 
 
-def pi_command(project: str, workdir: Path, env: dict[str, str], pi_args: list[str]) -> list[str]:
+def pi_command(project: str, workdir: Path, env: dict[str, str], pi_args: list[str], shell: bool = False) -> list[str]:
     pi_home = Path(env.get("PI_HOME", Path.home() / ".pi")).expanduser()
     (pi_home / "agent").mkdir(parents=True, exist_ok=True)
     models = pi_home / "agent" / "models.json"
@@ -199,6 +199,8 @@ def pi_command(project: str, workdir: Path, env: dict[str, str], pi_args: list[s
     venv = f"/root/.local/share/uv/project-envs/{workdir.name}-{hashlib.sha256(str(workdir).encode()).hexdigest()[:8]}"
     for kv in git_identity() + [f"UV_PROJECT_ENVIRONMENT={venv}"] + [f"{k}={v}" for k, v in handoff_env.items()]:
         cmd += ["-e", kv]
+    if shell:  # same container setup, bash instead of pi; start pi inside with `pi -e /opt/pi-handoff/extension/index.ts`
+        return cmd + ["--entrypoint", "bash", PI_IMAGE]
     return cmd + [PI_IMAGE, *pi_args]
 
 
@@ -209,6 +211,7 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--workdir", type=Path, help="pi가 작업할 디렉터리 (기본: 현재 디렉터리, 시나리오면 시나리오 저장소)")
     ap.add_argument("--rebuild", action="store_true", help="이미지를 다시 빌드")
     ap.add_argument("--auto-approve", action="store_true", help="UI 없는 -p 모드용: 실행 불가 핵심 단계가 있어도 시작")
+    ap.add_argument("--shell", action="store_true", help="pi 대신 같은 설정의 컨테이너에서 bash를 연다")
     ap.add_argument("pi_args", nargs=argparse.REMAINDER, help="-- 뒤의 인자는 pi에 그대로 (기본: --provider openai-codex --model gpt-6-luna)")
     args = ap.parse_args(argv)
     if args.pi_args and args.pi_args[0] != "--":
@@ -227,7 +230,7 @@ def main_pi(argv: list[str]) -> None:
     env = dict(os.environ)
     if args.auto_approve:
         env["HANDOFF_AUTO_APPROVE"] = "1"
-    cmd = pi_command(project, workdir, env, pi_args)
+    cmd = pi_command(project, workdir, env, pi_args, shell=args.shell)
     print(f"프로젝트: {project}  ({container(project)})", file=sys.stderr)
     print("$", " ".join(cmd), file=sys.stderr)
     sys.exit(subprocess.run(cmd).returncode)
