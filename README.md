@@ -29,36 +29,43 @@ sequenceDiagram
 
 ## 실행
 
-필요한 것: Docker(또는 colima), Python 3, 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). `--scenario gir`만 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
+필요한 것: Docker(또는 colima), Python 3, 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). 하네스 생성(`build`, `publish`)과 `--scenario gir`에는 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
+
+**프로젝트마다 rag 서버가 따로 있다.** 에피소드 DB와 하네스가 모두 프로젝트별로 나뉜다. 프로젝트 이름은 작업 디렉터리 이름이고, `--project`로 바꿀 수 있다.
 
 ```sh
-python3 run.py --scenario gir      # GIR 하네스 + GIR 모양 저장소. 지시 예: 울산 seed 245로 학습 돌리고 결과 보고해
-cd <작업할 저장소> && python3 <pi-handoff>/run.py   # 이 디렉터리 경로를 범위로 하네스를 찾는다
-cd ~/ColabProjects/discordbot && python3 <pi-handoff>/run.py --project-repo jinsu/mac-dev   # Mac 개발 세션 하네스로
-python3 run.py publish --workspace <handoff 작업공간> --repo owner/name   # 하네스를 서버에 올리기
-python3 run.py ingest <claude-code·omp 세션.jsonl>... [--repo owner/name] # 세션을 서버에 넣기 (하네스 생성용)
-python3 run.py stop                # rag 서버 정지 (데이터는 .data/에 남음)
+cd ~/ColabProjects/discordbot && python3 <pi-handoff>/run.py   # discordbot 프로젝트의 rag 서버로 pi 실행
+python3 run.py --scenario gir                                   # gir 프로젝트 + GIR 모양 저장소. 지시 예: 울산 seed 245로 학습 돌리고 결과 보고해
+python3 run.py ingest --project discordbot <claude-code·omp 세션.jsonl>...   # 프로젝트 rag 서버에 세션 넣기
+python3 run.py build --project discordbot                      # 그 세션으로 하네스 생성 후 서버에 올리기 (Codex, 수 분)
+python3 run.py publish --project gir --workspace <handoff 작업공간>          # 이미 만든 handoff 작업공간을 올리기
+python3 run.py projects                                        # 프로젝트, 서버 상태, 하네스 수
+python3 run.py stop [--project discordbot]                     # rag 서버 정지 (데이터는 .data/projects/에 남음)
 python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시"   # 이미지 재빌드, UI 없이 한 번
 ```
 
 - **로그인:** 처음 한 번 pi 안에서 `/login`으로 ChatGPT(Codex)에 로그인한다. OAuth 콜백은 `127.0.0.1:1455`로 전달되고, 로그인 정보는 `~/.pi`(`PI_HOME`)에 남는다.
 - **기본 모델:** `--provider openai-codex --model gpt-6-luna`. pi 0.73에 내장된 ChatGPT 모델 목록이 오래돼서, 처음 실행할 때 `models.json`을 `~/.pi/agent/`에 넣는다.
-- **컨테이너:** 네트워크 `pi-handoff` 위에서 다음 두 개가 돈다.
-  - `pi-handoff-rag`: rag_db 이미지다. 데이터는 `.data/rag`, 하네스는 `.data/harnesses`(읽기 전용)에 있다. 이 머신에서는 `127.0.0.1:8765`로 접근한다.
-  - `pi-handoff`: 실행마다 새로 띄우는 pi다. 작업 디렉터리를 같은 절대 경로로 마운트한다. colima를 쓰면 작업 디렉터리가 홈 아래에 있어야 한다.
-  - pi 이미지에는 git, ripgrep, fd, jq, python3, uv가 들어 있다.
-  - uv가 받은 Python과 패키지, 프로젝트 venv는 docker 볼륨(`pi-handoff-uv`, `pi-handoff-cache`)에 둔다. venv 경로는 `UV_PROJECT_ENVIRONMENT`로 지정해서 작업 디렉터리에 Linux용 `.venv`를 만들지 않는다.
+- **컨테이너:** 네트워크 `pi-handoff` 위에서 돈다.
+  - `pi-handoff-rag-<프로젝트>`: rag_db 이미지다. 항상 켜져 있다(`--restart unless-stopped`).
+    - 데이터는 `.data/projects/<프로젝트>/rag/episodes.db`, 하네스는 `.data/projects/<프로젝트>/harnesses/`(읽기 전용)에 있다.
+    - 이 머신에서는 docker가 고른 `127.0.0.1` 포트로 접근한다(`docker port`).
+  - `pi-handoff`: 실행마다 새로 띄우는 pi다. 그 프로젝트의 서버(`http://pi-handoff-rag-<프로젝트>:8765/mcp`)를 쓴다.
+    - 작업 디렉터리를 같은 절대 경로로 마운트한다. colima를 쓰면 작업 디렉터리가 홈 아래에 있어야 한다.
+    - git, ripgrep, fd, jq, python3, uv가 들어 있다.
+    - uv가 받은 Python과 패키지, 프로젝트 venv는 docker 볼륨(`pi-handoff-uv`, `pi-handoff-cache`)에 둔다. venv 경로는 `UV_PROJECT_ENVIRONMENT`로 지정해서 작업 디렉터리에 Linux용 `.venv`를 만들지 않는다.
+- **`build`:** 프로젝트 서버의 전체 세션으로 `handoff build`를 돌린다. 작업공간은 `.data/projects/<프로젝트>/workspace`다. 승인된 하네스를 `handoff.harness/v1`으로 내보내 서버 하네스 디렉터리에 둔다.
 - **`--scenario gir`:**
-  - 서버에 GIR 하네스가 없으면 `handoff export-harnesses`로 올린다(`repo_id=jinsu/gir`).
-  - `handoff`의 fixture로 GIR 모양 저장소를 새로 만든다. 이 저장소의 `train.py`는 받은 `CUDA_VISIBLE_DEVICES`와 seed를 결과 JSON에 남긴다.
+  - `gir` 프로젝트에 하네스가 없으면 GIR omp 세션을 넣고, infolab에서 만든 GIR 하네스를 올린다.
+  - `handoff`의 fixture로 GIR 모양 저장소(`.data/projects/gir/repo`)를 새로 만든다. 이 저장소의 `train.py`는 받은 `CUDA_VISIBLE_DEVICES`와 seed를 결과 JSON에 남긴다.
 
 ## 플러그인 설정 (환경 변수)
 
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
-| `HANDOFF_SERVER_URL` | `http://localhost:8765/mcp` (`run.py`는 `http://pi-handoff-rag:8765/mcp`) | rag 서버 MCP 주소 |
-| `HANDOFF_PROJECT_REPO` | 없음 | 하네스 범위: repo_id |
-| `HANDOFF_PROJECT_PATH` | pi 작업 디렉터리 | 하네스 범위: 경로 (repo_id가 없을 때) |
+| `HANDOFF_SERVER_URL` | `http://localhost:8765/mcp` (`run.py`는 프로젝트 서버) | 프로젝트 rag 서버 MCP 주소 |
+| `HANDOFF_PROJECT_REPO` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: repo_id로 범위 지정 |
+| `HANDOFF_PROJECT_PATH` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: 경로로 범위 지정 |
 | `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 UI 없는 모드에서 실행 불가 핵심 단계가 있어도 시작 |
 
 pi 안 명령: `/harness status | list | off | on`
@@ -85,16 +92,21 @@ pi 안 명령: `/harness status | list | off | on`
 3. pi는 다른 방식으로 대체하지 않고 `handoff_ask`로 질문했다. "python3로 직접 실행해도 된다"고 답했다.
 4. pi가 `CUDA_VISIBLE_DEVICES=1 … python3 train.py --config-name config_ulsan seed=245`를 실행했다. 결과 파일에 `cuda_visible_devices: "1"`, `seed: 245`가 남았고, 보고는 한국어였다(GIR 전역 규칙).
 
-### Mac 개발 세션 하네스 (`repo_id=jinsu/mac-dev`)
+### Mac 개발 세션 하네스 (프로젝트별)
 
-GPU·LLM 실험이 아닌 이 Mac의 omp 개발 세션 5개(에피소드 85개)를 rag 서버에 넣고, 그 기록으로 하네스를 만들어 올렸다.
-- **세션:** discordbot 대학원 공지 봇, Spring Boot 개발 원칙(AGENTS.md), Oracle Cloud·GitHub Actions 배포, omp 설정, Hermes·텔레그램 연동
-- **절차:** `run.py ingest --repo jinsu/mac-dev` → `handoff build --rag-url … --rag-repo jinsu/mac-dev` → `run.py publish`
-- **결과:** 전역 1개와 작업 하네스 10개(수정·개선, 신규 구현, 점검·진단, 배포·운영 …). 세션에 있던 토큰은 내보낼 때 가려진다(`<redacted>`).
-- **확인:** discordbot 사본에서 "테스트 돌려보고 실패하는 게 있으면 고쳐줘…"를 시켰다.
-  - 전역, 점검·진단, 수정·개선 하네스가 선택됐다.
-  - pi가 `uv run pytest`를 실행했고 39개가 모두 통과했다.
-  - 작업 디렉터리에 `.venv`를 만들지 않았다.
-- **한계:** 여러 프로젝트 세션을 한 범위로 합쳐서, 한 프로젝트에만 해당하는 규칙이 다른 작업에도 붙는다. 예를 들어 전역에 "프로젝트 이름은 `oracle`로 한다"가 들어갔다. 프로젝트별로 나누거나 사용자 검토에서 걸러야 한다.
+GPU·LLM 실험이 아닌 이 Mac의 omp 개발 세션을 프로젝트별 rag 서버에 넣고, 프로젝트마다 따로 하네스를 만들었다(`run.py ingest` → `run.py build`).
+
+| 프로젝트 | 세션 | 에피소드 | 하네스 |
+|---|---|---:|---|
+| `discordbot` | 대학원·인턴 공지 디스코드 봇 (Oracle 재시도 알림 포함) | 49 | 전역 + 7개 (기능 구현·변경, 오류 해결, 동작 검증·모니터링, 인프라·배포 …) |
+| `spl` | Spring Boot 개발 원칙(AGENTS.md), Oracle Cloud·GitHub Actions 배포 | 20 | 전역 + 4개 (문서·설정 수정, 배포·릴리스 자동화 …) |
+| `test` | omp 설정, Hermes·텔레그램 연동 | 16 | 전역 + 2개 |
+
+- **프로젝트 분리:** 각 프로젝트의 규칙은 그 프로젝트 서버에만 있다. 예를 들어 Spring 원칙은 `spl`에만, 알림 형식 규칙은 `discordbot`에만 있다.
+- **에피소드 부족:** `spl`과 `test`는 에피소드가 적어, 작업 종류가 1~2개뿐인 묶음은 하네스가 되지 못했다(최소 3개).
+- **토큰 가리기:** 세션에 있던 토큰은 내보낼 때 가려진다(`<redacted>`).
+- **확인:** discordbot 사본(`.data/discordbot-try`)에서 `--project discordbot`으로 "알림 메시지에 어떤 항목이 들어가는지 확인하고 테스트 돌려서 결과 알려줘. 코드는 고치지 마"를 시켰다.
+  - discordbot 서버에서 전역과 `동작 검증·모니터링` 하네스가 선택됐다.
+  - pi가 코드를 읽고 `uv run pytest`를 실행했다. 39개가 통과했고, 파일은 바뀌지 않았다.
 
 타입 검사: `npm install && npm run check`.

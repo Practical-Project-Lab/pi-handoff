@@ -9,9 +9,9 @@
  * goes straight to the user.
  *
  * Environment:
- *   HANDOFF_SERVER_URL    rag server MCP endpoint (default http://localhost:8765/mcp)
- *   HANDOFF_PROJECT_REPO  project scope by repo_id (owner/name)
- *   HANDOFF_PROJECT_PATH  project scope by path, when there is no repo_id (default: pi's working directory)
+ *   HANDOFF_SERVER_URL    the project's rag server MCP endpoint (default http://localhost:8765/mcp)
+ *   HANDOFF_PROJECT_REPO  only for a server shared by several projects: scope by repo_id (owner/name)
+ *   HANDOFF_PROJECT_PATH  only for a server shared by several projects: scope by project path
  *   HANDOFF_AUTO_APPROVE  "1": without a UI (pi -p / json mode) start even if a core step's binary is missing
  */
 
@@ -103,9 +103,11 @@ async function callTool<T>(name: string, args: Record<string, unknown>, signal?:
 	return content;
 }
 
-function project(cwd: string): Record<string, string> {
+/** Each project has its own rag server, so no scope by default; a shared server needs one. */
+function project(): Record<string, string> {
 	if (env.HANDOFF_PROJECT_REPO) return { repo_id: env.HANDOFF_PROJECT_REPO };
-	return { path: env.HANDOFF_PROJECT_PATH ?? cwd };
+	if (env.HANDOFF_PROJECT_PATH) return { path: env.HANDOFF_PROJECT_PATH };
+	return {};
 }
 
 // ---- choosing task harnesses with pi's current model ------------------------------------------------------------------
@@ -225,7 +227,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 	}
 
 	async function prepare(ctx: ExtensionContext, instruction: string): Promise<Applied> {
-		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project(ctx.cwd) }, ctx.signal);
+		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() }, ctx.signal);
 		const tasks = summaries.filter((s) => s.scope === "task");
 		const picked = await selectTasks(ctx, instruction, tasks);
 		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked];
@@ -304,14 +306,14 @@ export default function piHandoff(pi: ExtensionAPI) {
 				current = undefined;
 				ctx.ui.setStatus("handoff", enabled ? "handoff: 켜짐" : "handoff: 꺼짐");
 			} else if (sub === "list") {
-				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project(ctx.cwd) });
+				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() });
 				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
 			} else if (sub === "status") {
 				const msg = current
 					? `적용 중: ${current.harnesses.map((h) => `${h.name} v${h.version}`).join(", ")}` +
 						(current.missing.length ? `\n이 환경에 없는 바이너리: ${current.missing.join(", ")}` : "")
 					: "이번 지시에 적용된 하네스가 없습니다.";
-				ctx.ui.notify(`${msg}\n서버: ${serverUrl}  범위: ${JSON.stringify(project(ctx.cwd))}`, "info");
+				ctx.ui.notify(`${msg}\n서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
 				ctx.ui.notify(`알 수 없는 하위 명령: ${sub}`, "warning");
 			}
