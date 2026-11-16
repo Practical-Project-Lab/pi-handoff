@@ -9,6 +9,8 @@ RUN apt-get update \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && git config --system --add safe.directory '*' \
  && rm -rf /var/lib/apt/lists/*
+# uv: Python projects (uv run pytest ...) with the Python version they pin; caches live in docker volumes (run.py)
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /uvx /usr/local/bin/
 RUN npm install -g @mariozechner/pi-coding-agent@${PI_VERSION} && npm cache clean --force
 
 COPY extension /opt/pi-handoff/extension

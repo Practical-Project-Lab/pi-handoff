@@ -2,6 +2,7 @@
 """pi + the rag server, in Docker (standard library only; needs docker or colima).
 
     python3 run.py                                   # pi in the current directory; harnesses scoped to this directory
+    python3 run.py --project-repo jinsu/mac-dev      # ... scoped to a repo_id on the server instead
     python3 run.py --scenario gir                    # GIR-shaped repo + the GIR harnesses (needs ../handoff)
     python3 run.py publish --workspace <handoff workspace> --repo owner/name   # put harnesses on the rag server
     python3 run.py ingest <transcript.jsonl>... [--repo owner/name]            # add sessions to the rag server
@@ -18,6 +19,7 @@ Containers (network `pi-handoff`):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -162,8 +164,12 @@ def pi_command(workdir: Path, env: dict[str, str], pi_args: list[str]) -> list[s
     handoff_env.setdefault("HANDOFF_SERVER_URL", f"http://{RAG_NAME}:{RAG_PORT}/mcp")
     tty = "-it" if sys.stdin.isatty() and sys.stdout.isatty() else "-i"
     cmd = ["docker", "run", "--rm", tty, "--network", NETWORK, "-w", str(workdir), "-v", f"{workdir}:{workdir}",
-           "-v", f"{pi_home}:/root/.pi", "-p", "127.0.0.1:1455:1455"]  # /login OAuth callback
-    for kv in git_identity() + [f"{k}={v}" for k, v in handoff_env.items()]:
+           "-v", f"{pi_home}:/root/.pi", "-p", "127.0.0.1:1455:1455",  # /login OAuth callback
+           # uv: downloaded Pythons and packages survive across runs; the project's venv lives in the volume, not in
+           # the mounted checkout (a Linux .venv there would clobber the host's)
+           "-v", "pi-handoff-uv:/root/.local/share/uv", "-v", "pi-handoff-cache:/root/.cache"]
+    venv = f"/root/.local/share/uv/project-envs/{workdir.name}-{hashlib.sha256(str(workdir).encode()).hexdigest()[:8]}"
+    for kv in git_identity() + [f"UV_PROJECT_ENVIRONMENT={venv}"] + [f"{k}={v}" for k, v in handoff_env.items()]:
         cmd += ["-e", kv]
     return cmd + [PI_IMAGE, *pi_args]
 
@@ -174,6 +180,7 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--workdir", type=Path, help="pi가 작업할 디렉터리 (기본: 현재 디렉터리, 시나리오면 시나리오 저장소)")
     ap.add_argument("--rebuild", action="store_true", help="이미지를 다시 빌드")
     ap.add_argument("--auto-approve", action="store_true", help="UI 없는 -p 모드용: 실행 불가 핵심 단계가 있어도 시작")
+    ap.add_argument("--project-repo", help="서버에서 이 repo_id의 하네스를 쓴다 (기본: 작업 디렉터리 경로로 찾음)")
     ap.add_argument("pi_args", nargs=argparse.REMAINDER, help="-- 뒤의 인자는 pi에 그대로 (기본: --provider openai-codex --model gpt-6-luna)")
     args = ap.parse_args(argv)
     pi_args = args.pi_args[1:] if args.pi_args[:1] == ["--"] else args.pi_args
@@ -184,6 +191,8 @@ def main_pi(argv: list[str]) -> None:
     env = dict(os.environ)
     if args.auto_approve:
         env["HANDOFF_AUTO_APPROVE"] = "1"
+    if args.project_repo:
+        env["HANDOFF_PROJECT_REPO"] = args.project_repo
     workdir = scenario_gir(env) if args.scenario == "gir" else Path.cwd()
     cmd = pi_command((args.workdir or workdir).expanduser().resolve(), env, pi_args)
     print("$", " ".join(cmd), file=sys.stderr)

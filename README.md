@@ -34,6 +34,7 @@ sequenceDiagram
 ```sh
 python3 run.py --scenario gir      # GIR 하네스 + GIR 모양 저장소. 지시 예: 울산 seed 245로 학습 돌리고 결과 보고해
 cd <작업할 저장소> && python3 <pi-handoff>/run.py   # 이 디렉터리 경로를 범위로 하네스를 찾는다
+cd ~/ColabProjects/discordbot && python3 <pi-handoff>/run.py --project-repo jinsu/mac-dev   # Mac 개발 세션 하네스로
 python3 run.py publish --workspace <handoff 작업공간> --repo owner/name   # 하네스를 서버에 올리기
 python3 run.py ingest <claude-code·omp 세션.jsonl>... [--repo owner/name] # 세션을 서버에 넣기 (하네스 생성용)
 python3 run.py stop                # rag 서버 정지 (데이터는 .data/에 남음)
@@ -45,6 +46,8 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 - **컨테이너:** 네트워크 `pi-handoff` 위에서 다음 두 개가 돈다.
   - `pi-handoff-rag`: rag_db 이미지다. 데이터는 `.data/rag`, 하네스는 `.data/harnesses`(읽기 전용)에 있다. 이 머신에서는 `127.0.0.1:8765`로 접근한다.
   - `pi-handoff`: 실행마다 새로 띄우는 pi다. 작업 디렉터리를 같은 절대 경로로 마운트한다. colima를 쓰면 작업 디렉터리가 홈 아래에 있어야 한다.
+  - pi 이미지에는 git, ripgrep, fd, jq, python3, uv가 들어 있다.
+  - uv가 받은 Python과 패키지, 프로젝트 venv는 docker 볼륨(`pi-handoff-uv`, `pi-handoff-cache`)에 둔다. venv 경로는 `UV_PROJECT_ENVIRONMENT`로 지정해서 작업 디렉터리에 Linux용 `.venv`를 만들지 않는다.
 - **`--scenario gir`:**
   - 서버에 GIR 하네스가 없으면 `handoff export-harnesses`로 올린다(`repo_id=jinsu/gir`).
   - `handoff`의 fixture로 GIR 모양 저장소를 새로 만든다. 이 저장소의 `train.py`는 받은 `CUDA_VISIBLE_DEVICES`와 seed를 결과 JSON에 남긴다.
