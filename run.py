@@ -211,7 +211,11 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--auto-approve", action="store_true", help="UI 없는 -p 모드용: 실행 불가 핵심 단계가 있어도 시작")
     ap.add_argument("pi_args", nargs=argparse.REMAINDER, help="-- 뒤의 인자는 pi에 그대로 (기본: --provider openai-codex --model gpt-6-luna)")
     args = ap.parse_args(argv)
-    pi_args = args.pi_args[1:] if args.pi_args[:1] == ["--"] else args.pi_args
+    if args.pi_args and args.pi_args[0] != "--":
+        # pi takes positional words as its first instruction: stray words (e.g. a pasted `# comment` that zsh passed
+        # through) would start a task on their own
+        ap.error(f"pi에 넘길 인자는 -- 뒤에 써야 합니다: {' '.join(args.pi_args)}")
+    pi_args = args.pi_args[1:]
     if not any(a in ("--model", "--provider") for a in pi_args):
         pi_args = DEFAULT_PI_ARGS + pi_args
 
