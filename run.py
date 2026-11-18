@@ -219,7 +219,8 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--scenario", choices=("gir",), help="미리 준비된 테스트 프로젝트")
     ap.add_argument("--workdir", type=Path, help="pi가 작업할 디렉터리 (기본: 현재 디렉터리, 시나리오면 시나리오 저장소)")
     ap.add_argument("--rebuild", action="store_true", help="이미지를 다시 빌드")
-    ap.add_argument("--auto-approve", action="store_true", help="UI 없는 -p 모드용: 실행 불가 핵심 단계가 있어도 시작")
+    ap.add_argument("--auto-approve", action="store_true",
+                    help="적용 검사를 거친 하네스를 묻지 않고 적용 (UI 없는 -p 모드에서는 이게 없으면 작업 하네스가 있을 때 시작하지 않음)")
     ap.add_argument("--shell", action="store_true", help="pi 대신 같은 설정의 컨테이너에서 bash를 연다")
     ap.add_argument("--dev", action="store_true", help="개발 모드: 하네스 선택 단계와 절차 진행을 기계적으로 표시")
     ap.add_argument("pi_args", nargs=argparse.REMAINDER, help="-- 뒤의 인자는 pi에 그대로 (기본: --provider openai-codex --model gpt-6-luna)")

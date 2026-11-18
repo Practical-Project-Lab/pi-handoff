@@ -1,7 +1,8 @@
 /**
  * Developer mode (HANDOFF_MODE=dev): what the extension did, shown mechanically, with no model involved.
  *
- * - stages of each instruction: harness.list → selection → harness.get → environment check → TODO + injection
+ * - stages of each instruction: harness.list → selection → harness.get → applicability check (environment,
+ *   instruction) → go-ahead (automatic or the user's) → TODO → injection
  * - while pi works: every tool call and the procedure step it is classified into, with the same rule catalog handoff
  *   uses to build harnesses (handoff src/handoff/abstraction.py DEFAULT_STEPS); the handoff TODO with tool-call counts
  * - at the end: unfinished core steps, skipped steps, steps marked done with no tool call of that step, steps done

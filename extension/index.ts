@@ -2,8 +2,10 @@
  * pi-handoff: for every user instruction, fetch the user's work methods (harnesses) from the rag server and apply them.
  *
  *   instruction ─▶ harness.list (MCP) ─▶ pick task harnesses with pi's current model ─▶ harness.get (MCP)
- *               ─▶ check the binaries their core steps need
- *               ─▶ the harness procedure becomes the handoff TODO (todo.ts; like omp's todo, but seeded from the harness)
+ *               ─▶ applicability check (check.ts): environment (tools, programs, paths; code) and instruction
+ *                  (rules / steps that do not fit this instruction; pi's model) → the modified harness
+ *               ─▶ loaded and modified harness printed; go on automatically (HANDOFF_AUTO_APPROVE) or after the user's ok
+ *               ─▶ the modified procedure becomes the handoff TODO (todo.ts; like omp's todo, but seeded from the harness)
  *               ─▶ rules + TODO appended to pi's system prompt for this prompt; pi updates the TODO with handoff_todo
  *               ─▶ open items: a reminder after 12 tool calls with no TODO update, and before pi stops (at most 2)
  *
@@ -15,74 +17,31 @@
  *   HANDOFF_SERVER_URL    the project's rag server MCP endpoint (default http://localhost:8765/mcp)
  *   HANDOFF_PROJECT_REPO  only for a server shared by several projects: scope by repo_id (owner/name)
  *   HANDOFF_PROJECT_PATH  only for a server shared by several projects: scope by project path
- *   HANDOFF_AUTO_APPROVE  "1": without a UI (pi -p / json mode) start even if a core step's binary is missing
+ *   HANDOFF_AUTO_APPROVE  "1": apply the modified harness without asking (otherwise the user is asked; with no UI to
+ *                         ask, pi does not start). Switch at runtime with `/harness approve auto|ask`.
  *   HANDOFF_MODE          "dev": developer mode (dev.ts) — each stage and every procedure step shown, mechanically;
  *                         default "user". Switch at runtime with `/harness dev on|off`.
  */
 
-import { complete, type Message, StringEnum } from "@mariozechner/pi-ai";
+import { StringEnum } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
+import { type Checked, checkEnvironment, checkInstruction, report } from "./check.ts";
 import { DevView } from "./dev.ts";
+import { askModel, type Harness, type Summary } from "./harness.ts";
 import { HarnessTodo } from "./todo.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const env = process.env;
 const serverUrl = env.HANDOFF_SERVER_URL ?? "http://localhost:8765/mcp";
-const autoApprove = env.HANDOFF_AUTO_APPROVE === "1";
 const NUDGE_AFTER = 12; // tool calls without a handoff_todo update before reminding mid-run
 const MAX_NUDGES = 2; // per TODO update
 const MAX_STOP_REMINDERS = 2; // per instruction
 
-// ---- handoff.harness/v1 (rag_db api/harness.py HARNESS_SCHEMA) -------------------------------------------------------
-
-interface Binding {
-	kind: string;
-	command?: string;
-	path?: string;
-	recorded_tool?: string;
-}
-interface Step {
-	step: string;
-	capability: string;
-	core: boolean;
-	support: string;
-	binding?: Binding;
-	requires?: string[];
-}
-interface Rule {
-	id: string;
-	kind: "prohibition" | "requirement";
-	rule: string;
-	condition?: string;
-	example?: string;
-	exceptions: { allow: string; until?: string | null; active?: boolean }[];
-	active?: boolean;
-}
-interface Harness {
-	id: string;
-	name: string;
-	scope: "task" | "global";
-	version: number;
-	trigger: string;
-	procedure: Step[];
-	loops?: { from: string; to: string }[];
-	rules: Rule[];
-	done_when: string[];
-	clarifications?: { question: string; steps: string[]; rules: string[] }[];
-}
-interface Summary {
-	id: string;
-	name: string;
-	scope: "task" | "global";
-	version: number;
-	trigger: string;
-}
 interface Applied {
 	instruction: string;
-	harnesses: Harness[];
-	missing: string[]; // binaries required by steps that are not installed here
+	checked: Checked; // the loaded harnesses and what the applicability check changed for this instruction
 	todo: HarnessTodo;
 }
 
@@ -129,37 +88,21 @@ JSON만 출력: {"ids": ["..."], "reason": "..."}`;
 
 async function selectTasks(ctx: ExtensionContext, instruction: string, tasks: Summary[]): Promise<{ ids: string[]; reason: string }> {
 	if (!tasks.length) return { ids: [], reason: "작업 하네스 없음" };
-	if (!ctx.model) throw new Error("pi에 선택된 모델이 없어 하네스를 고를 수 없습니다");
-	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
-	if (!auth.ok || !auth.apiKey) throw new Error(auth.ok ? `${ctx.model.provider} API 키가 없습니다` : auth.error);
 	const listing = tasks.map((t) => `- ${t.id}: ${t.name} — ${t.trigger.slice(0, 300)}`).join("\n");
-	const user: Message = {
-		role: "user",
-		content: [{ type: "text", text: `작업 종류:\n${listing}\n\n사용자 지시: ${instruction}` }],
-		timestamp: Date.now(),
-	};
-	const reply = await complete(ctx.model, { systemPrompt: SELECT_PROMPT, messages: [user] }, {
-		apiKey: auth.apiKey,
-		headers: auth.headers,
-		signal: ctx.signal,
-	});
-	const text = reply.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-	const json = text.match(/\{[\s\S]*\}/);
-	if (!json) throw new Error(`하네스 선택 응답을 읽지 못했습니다: ${text.slice(0, 200)}`);
+	const answer = await askModel(ctx, SELECT_PROMPT, `작업 종류:\n${listing}\n\n사용자 지시: ${instruction}`);
 	const known = new Set(tasks.map((t) => t.id));
-	const parsed: unknown = JSON.parse(json[0]);
-	const ids = parsed && typeof parsed === "object" && "ids" in parsed ? parsed.ids : undefined;
-	const reason = parsed && typeof parsed === "object" && "reason" in parsed ? String(parsed.reason) : "";
-	return { ids: Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && known.has(id)) : [], reason };
+	const ids = Array.isArray(answer.ids) ? answer.ids.filter((id): id is string => typeof id === "string" && known.has(id)) : [];
+	return { ids, reason: String(answer.reason ?? "") };
 }
 
-// ---- rendering a harness for pi ---------------------------------------------------------------------------------------
+// ---- rendering the modified harness for pi ----------------------------------------------------------------------------
 
-function renderRules(h: Harness): string[] {
-	const active = h.rules.filter((r) => r.active !== false);
-	if (!active.length) return [];
+/** Active rules the applicability check kept for this instruction. */
+function renderRules(checked: Checked, h: Harness): string[] {
+	const kept = checked.rules.filter((r) => r.harness === h && !r.exclude).map((r) => r.rule);
+	if (!kept.length) return [];
 	const lines = ["### 규칙"];
-	for (const r of active) {
+	for (const r of kept) {
 		lines.push(
 			`- ${r.kind === "prohibition" ? "금지" : "필수"}: ${r.rule}` +
 				(r.condition ? ` (적용: ${r.condition})` : "") +
@@ -172,15 +115,16 @@ function renderRules(h: Harness): string[] {
 }
 
 function render(applied: Applied): string {
-	const lines = ["# 작업 방식 (handoff: 이 사용자의 과거 작업에서 정리한 하네스)"];
-	for (const h of applied.harnesses) {
+	const { checked } = applied;
+	const lines = ["# 작업 방식 (handoff: 이 사용자의 과거 작업에서 정리한 하네스, 이번 지시에 맞게 확인됨)"];
+	for (const h of checked.harnesses) {
 		if (h.scope === "global") {
-			lines.push("", "## 전역 규칙", ...renderRules(h));
+			lines.push("", "## 전역 규칙", ...renderRules(checked, h));
 			continue;
 		}
 		lines.push("", `## ${h.name} (v${h.version})`, `적용 조건: ${h.trigger.slice(0, 200)}`);
 		for (const l of h.loops ?? []) lines.push(`- 절차 반복: ${l.from} → ${l.to}`);
-		lines.push(...renderRules(h));
+		lines.push(...renderRules(checked, h));
 		if (h.done_when.length) lines.push("### 완료 조건", ...h.done_when.map((d) => `- ${d}`));
 		for (const c of h.clarifications ?? []) lines.push(`- 보충(${c.question.slice(0, 60)}): ${[...c.steps, ...c.rules].join("; ")}`);
 	}
@@ -210,6 +154,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 	let current: Applied | undefined;
 	let enabled = true;
 	let devMode = env.HANDOFF_MODE === "dev";
+	let autoApprove = env.HANDOFF_AUTO_APPROVE === "1";
 	let dev: DevView | undefined; // the instruction being worked on, in developer mode
 	let callsSinceUpdate = 0; // tool calls since the last handoff_todo update
 	let nudges = 0; // mid-run reminders since the last handoff_todo update
@@ -221,16 +166,17 @@ export default function piHandoff(pi: ExtensionAPI) {
 		ctx.ui.setWidget("handoff-todo", current?.todo.items.length ? current.todo.forUser(false) : undefined);
 	}
 
-	const confirm = (ctx: ExtensionContext, title: string, message: string) =>
-		ctx.hasUI ? ctx.ui.confirm(title, message) : Promise.resolve(autoApprove);
+	/** Shown to the user in both modes: a notification, or stderr without a UI. */
+	function print(ctx: ExtensionContext, lines: string[], type: "info" | "warning" = "info"): void {
+		if (ctx.hasUI) ctx.ui.notify(lines.join("\n"), type);
+		else console.error(lines.map((l) => `[handoff] ${l}`).join("\n"));
+	}
 
-	async function missingBinaries(names: string[], cwd: string): Promise<string[]> {
-		const out: string[] = [];
-		for (const name of new Set(names)) {
-			const r = await pi.exec("sh", ["-c", `command -v ${name}`], { cwd, timeout: 5000 });
-			if (r.code !== 0) out.push(name);
-		}
-		return out;
+	async function missingPrograms(names: string[], cwd: string): Promise<Set<string>> {
+		const safe = names.filter((n) => /^[\w.+-]+$/.test(n));
+		const script = 'for b in "$@"; do command -v "$b" >/dev/null 2>&1 || echo "$b"; done';
+		const r = await pi.exec("sh", ["-c", script, "sh", ...safe], { cwd, timeout: 10000 });
+		return new Set(r.stdout.split("\n").map((s) => s.trim()).filter(Boolean));
 	}
 
 	async function prepare(ctx: ExtensionContext, instruction: string): Promise<Applied> {
@@ -245,15 +191,24 @@ export default function piHandoff(pi: ExtensionAPI) {
 		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked.ids];
 		const harnesses = ids.length ? (await callTool<{ harnesses: Harness[] }>("harness.get", { ids }, ctx.signal)).harnesses : [];
 		dev?.stage(`③ harness.get: ${harnesses.map((h) => `${h.name} v${h.version} (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`).join(", ") || "없음"} · ${ms()}`);
-		const required = [...new Set(harnesses.flatMap((h) => h.procedure.flatMap((s) => s.requires ?? [])))];
-		const missing = await missingBinaries(required, ctx.cwd);
-		dev?.stage(`④ 환경 확인: ${required.length ? required.map((r) => `${r}${missing.includes(r) ? " ✗" : " ✓"}`).join(", ") : "필요한 바이너리 없음"} · ${ms()}`);
-		const todo = new HarnessTodo(harnesses, new Set(missing));
-		const applied = { instruction, harnesses, missing, todo };
-		dev?.stage(`⑤ TODO: 절차 ${todo.items.length}단계 (핵심 ${todo.items.filter((i) => i.core).length}) → handoff TODO`);
-		dev?.stage(`⑥ 적용: 시스템 프롬프트에 ${render(applied).length.toLocaleString()}자 추가 (/harness show)`);
-		dev?.applied(todo);
-		return applied;
+		const checked = await checkEnvironment(harnesses, ctx.cwd, (names) => missingPrograms(names, ctx.cwd));
+		const programs = [...checked.programs].map(([p, ok]) => `${p}${ok ? " ✓" : " ✗"}`).join(", ") || "없음";
+		const blocked = checked.steps.filter((s) => s.blockers.length).map((s) => `S${s.id} ${s.step.step}`).join(", ") || "없음";
+		dev?.stage(`④ 적용 검사 · 환경: 프로그램 ${programs} / 기록대로 못 하는 단계 ${blocked} · ${ms()}`);
+		await checkInstruction(ctx, instruction, checked);
+		const ins = checked.instruction;
+		dev?.stage(`④ 적용 검사 · 지시 (${ctx.model?.id ?? "?"}): ${ins.error ? `실패 ${ins.error.slice(0, 80)}` : `규칙 ${ins.excludedRules}개, 단계 ${ins.excludedSteps}개 제외`} · ${ms()}`);
+		return { instruction, checked, todo: new HarnessTodo(checked.steps) };
+	}
+
+	/** Apply the modified harness? HANDOFF_AUTO_APPROVE: yes; otherwise the user decides; no UI to ask: do not start. */
+	async function approval(ctx: ExtensionContext): Promise<"go" | "bare" | "stop"> {
+		if (autoApprove) return "go";
+		if (!ctx.hasUI) return "stop";
+		const GO = "수정된 하네스로 진행";
+		const BARE = "하네스 없이 진행";
+		const choice = await ctx.ui.select("handoff: 위 수정된 하네스로 진행할까요?", [GO, BARE, "시작하지 않음"]);
+		return choice === GO ? "go" : choice === BARE ? "bare" : "stop";
 	}
 
 	pi.on("input", async (event, ctx) => {
@@ -273,29 +228,37 @@ export default function piHandoff(pi: ExtensionAPI) {
 			ctx.ui.notify(`rag 서버에서 하네스를 받지 못했습니다. 하네스 없이 진행합니다: ${(e as Error).message}`, "error");
 			return { action: "continue" };
 		}
-		const tasks = applied.harnesses.filter((h) => h.scope === "task");
-		ctx.ui.setStatus("handoff", `handoff: ${tasks.map((h) => `${h.name} v${h.version}`).join(", ") || "작업 하네스 없음"}`);
+		const { checked } = applied;
+		const tasks = checked.harnesses.filter((h) => h.scope === "task");
+		if (checked.harnesses.length) print(ctx, ["handoff 하네스", ...report(checked)]);
 		if (!tasks.length) ctx.ui.notify("이 지시에 맞는 작업 하네스가 없습니다. 전역 규칙만 적용합니다 (하네스 자동 생성은 TODO).", "info");
-		const blocked = tasks.flatMap((h) =>
-			h.procedure
-				.filter((s) => s.core && (s.requires ?? []).some((r) => applied.missing.includes(r)))
-				.map((s) => `${h.name} / ${s.step}: ${(s.requires ?? []).filter((r) => applied.missing.includes(r)).join(", ")} 없음`),
-		);
-		if (blocked.length) {
-			const go = await confirm(ctx, "handoff: 지금 환경에서 실행할 수 없는 핵심 단계", `${blocked.join("\n")}\n\n다른 방식으로 대체하지 않고 그대로 진행할까요?`);
-			dev?.stage(`⑦ 실행 불가 핵심 단계 확인: ${go ? "진행" : "중단"} (${blocked.join("; ")})`);
-			if (!go) {
-				ctx.ui.notify("시작하지 않았습니다. 환경을 고친 뒤 다시 지시하세요.", "warning");
+		else {
+			const decision = await approval(ctx);
+			const how = autoApprove ? "자동 (HANDOFF_AUTO_APPROVE)" : ctx.hasUI ? "사용자 선택" : "UI 없음";
+			dev?.stage(`⑤ 진행 확인: ${{ go: "수정된 하네스로 진행", bare: "하네스 없이 진행", stop: "시작하지 않음" }[decision]} · ${how}`);
+			if (decision === "stop") {
+				print(ctx, [ctx.hasUI ? "시작하지 않았습니다." : "확인받을 UI가 없어 시작하지 않았습니다: HANDOFF_AUTO_APPROVE=1 (run.py --auto-approve)로 자동 진행합니다."], "warning");
+				ctx.ui.setStatus("handoff", "handoff: 시작 안 함");
 				return { action: "handled" };
+			}
+			if (decision === "bare") {
+				ctx.ui.setStatus("handoff", "handoff: 이번 지시는 하네스 없음");
+				return { action: "continue" };
 			}
 		}
 		current = applied;
+		dev?.stage(`⑥ TODO: ${applied.todo.items.length}개 (건너뜀 ${applied.todo.items.length - applied.todo.open().length}) → handoff TODO`);
+		dev?.stage(`⑦ 적용: 시스템 프롬프트에 ${render(applied).length.toLocaleString()}자 추가 (/harness show)`);
+		dev?.applied(applied.todo);
+		ctx.ui.setStatus("handoff", `handoff: ${tasks.map((h) => `${h.name} v${h.version}`).join(", ") || "전역 규칙만"}`);
 		showTodo(ctx);
 		pi.appendEntry("handoff", {
 			instruction: event.text,
 			server: serverUrl,
-			harnesses: applied.harnesses.map((h) => ({ id: h.id, name: h.name, version: h.version })),
-			missing: applied.missing,
+			harnesses: checked.harnesses.map((h) => ({ id: h.id, name: h.name, version: h.version })),
+			excluded_rules: checked.rules.filter((r) => r.exclude).map((r) => ({ harness: r.harness.id, rule: r.rule.id, reason: r.exclude })),
+			excluded_steps: checked.steps.filter((s) => s.exclude).map((s) => ({ harness: s.harness.id, step: s.step.step, reason: s.exclude })),
+			blocked_steps: checked.steps.filter((s) => s.blockers.length && !s.exclude).map((s) => ({ harness: s.harness.id, step: s.step.step, blockers: s.blockers })),
 		});
 		return { action: "continue" };
 	});
@@ -405,7 +368,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("harness", {
-		description: "handoff: status | list | show | dev on|off | off | on",
+		description: "handoff: status | list | show | approve auto|ask | dev on|off | off | on",
 		handler: async (args, ctx) => {
 			const sub = args.trim() || "status";
 			if (sub === "off" || sub === "on") {
@@ -417,18 +380,23 @@ export default function piHandoff(pi: ExtensionAPI) {
 				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() });
 				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
 			} else if (sub === "show") {
-				ctx.ui.notify(current ? render(current) : "이번 지시에 적용된 하네스가 없습니다.", "info");
+				ctx.ui.notify(current ? [...report(current.checked), "── 시스템 프롬프트에 붙인 내용", render(current)].join("\n") : "이번 지시에 적용된 하네스가 없습니다.", "info");
+			} else if (sub === "approve auto" || sub === "approve ask") {
+				autoApprove = sub === "approve auto";
+				ctx.ui.notify(autoApprove ? "하네스 확인 후 자동으로 진행합니다." : "하네스 확인 후 진행 여부를 묻습니다.", "info");
 			} else if (sub === "dev on" || sub === "dev off") {
 				devMode = sub === "dev on";
 				if (!devMode) ctx.ui.setWidget("handoff-dev", undefined);
 				ctx.ui.notify(`개발 모드 ${devMode ? "켜짐: 다음 지시부터 단계별로 표시" : "꺼짐"}`, "info");
 			} else if (sub === "status") {
+				const blocked = current?.checked.steps.filter((s) => s.blockers.length && !s.exclude) ?? [];
 				const msg = current
-					? `적용 중: ${current.harnesses.map((h) => `${h.name} v${h.version}`).join(", ")}` +
-						(current.missing.length ? `\n이 환경에 없는 바이너리: ${current.missing.join(", ")}` : "") +
+					? `적용 중: ${current.checked.harnesses.map((h) => `${h.name} v${h.version}`).join(", ")}` +
+						(blocked.length ? `\n기록대로 못 하는 핵심 단계: ${blocked.map((s) => `S${s.id} ${s.step.step} (${s.blockers.join(", ")})`).join(", ")}` : "") +
 						(current.todo.items.length ? `\n${current.todo.forUser(devMode).join("\n")}` : "")
 					: "이번 지시에 적용된 하네스가 없습니다.";
-				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
+				const approve = autoApprove ? "자동 진행" : "확인 후 진행";
+				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
 				ctx.ui.notify(`알 수 없는 하위 명령: ${sub}`, "warning");
 			}

@@ -20,10 +20,12 @@ sequenceDiagram
     X->>M: 지시에 맞는 작업 하네스 고르기 (pi 현재 모델, 짧은 호출 1번)
     X->>S: harness.get {ids}
     S-->>X: 하네스 (handoff.harness/v1, 규칙·예외 활성 여부 계산됨)
-    X->>X: 핵심 단계가 쓰는 바이너리 확인 (command -v)
-    X-->>U: 없으면 "대체하지 않고 진행할까요?"
-    X->>X: 작업 하네스의 절차 → handoff TODO (화면에 진행 상태 표시)
-    X->>M: 이번 지시의 시스템 프롬프트 뒤에 규칙 + TODO 추가
+    X->>X: 적용 검사 · 환경 (코드): pi 도구 종류, 기록된 명령의 프로그램 command -v, 기록된 경로
+    X->>M: 적용 검사 · 지시 (pi 모델 1번): 이번 지시에 맞지 않는 규칙·단계
+    X-->>U: 불러온 하네스 / 적용 검사 결과 / 수정된 하네스 출력 (기계적)
+    U->>X: 진행 확인 (HANDOFF_AUTO_APPROVE면 생략)
+    X->>X: 수정된 하네스의 절차 → handoff TODO (화면에 진행 상태 표시)
+    X->>M: 이번 지시의 시스템 프롬프트 뒤에 수정된 규칙 + TODO 추가
     M->>X: handoff_todo(start / done / skip+이유 / add) — 진행하면서
     X->>X: 도구 호출마다 절차 단계로 분류해 TODO 항목에 기록
     X->>M: 열린 항목이 남은 채 끝내려 하면 리마인더 (최대 2번)
@@ -74,16 +76,51 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 | `HANDOFF_SERVER_URL` | `http://localhost:8765/mcp` (`run.py`는 프로젝트 서버) | 프로젝트 rag 서버 MCP 주소 |
 | `HANDOFF_PROJECT_REPO` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: repo_id로 범위 지정 |
 | `HANDOFF_PROJECT_PATH` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: 경로로 범위 지정 |
-| `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 UI 없는 모드에서 실행 불가 핵심 단계가 있어도 시작 |
+| `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 적용 검사를 거친 하네스를 묻지 않고 적용. 없으면 사용자에게 묻고, UI가 없으면(`pi -p`) 작업 하네스가 있을 때 시작하지 않는다 |
 | `HANDOFF_MODE` | `user` | `dev`면 개발 모드 |
 
-pi 안 명령: `/harness status | list | show | dev on | dev off | off | on`
+pi 안 명령: `/harness status | list | show | approve auto | approve ask | dev on | dev off | off | on`
+
+## 적용 검사
+
+`harness.get` 다음, TODO와 시스템 프롬프트를 만들기 전에 받은 하네스를 이번 지시에 그대로 적용할 수 있는지 확인한다(`extension/check.ts`). 결과는 이번 지시에만 쓰는 "수정된 하네스"이고, 서버의 하네스는 바뀌지 않는다.
+
+1. **환경 (코드, 모델 없음):** 작업 하네스의 단계마다 다음을 확인한다.
+   - 도구 종류: 기록된 바인딩의 도구가 pi에 있는가 (shell, read, edit, write, search, ask_user). 예: delegate(하위 에이전트)는 pi에 없다.
+   - 프로그램: 기록된 명령이 실행하는 모든 프로그램과 서버의 `requires`를 `command -v`로 확인한다. 명령은 따옴표를 고려해 `;` `|` `&&` `$(` 단위로 나누고 heredoc 본문은 뺀다. 예: `launchctl …`(macOS 전용)은 Linux 컨테이너에 없다.
+   - 경로: 기록된 파일(read, edit)이나 폴더(write)가 지금 작업 폴더에 있는가.
+
+   도구나 프로그램이 없으면 가끔 하는 단계는 제외하고, 핵심 단계는 남겨서 대체하지 말고 `handoff_ask`로 물으라고 표시한다. 경로가 없는 것은 참고로만 적는다.
+2. **지시 (pi 현재 모델 1번):** 규칙이 생긴 상황과 이번 지시의 상황이 다른 규칙, 이번 지시가 금지했거나 명백히 필요 없는 단계를 제외한다. 확실하지 않으면 제외하지 않는다. 호출이 실패하면 아무것도 제외하지 않고 실패를 표시한다.
+3. **출력과 진행 (코드):** 불러온 하네스, 적용 검사 결과(제외 이유 포함), 수정된 하네스를 출력한다. UI에서는 알림, UI가 없으면 stderr의 `[handoff]` 줄이다. 그다음 작업 하네스가 있으면 진행 여부를 정한다.
+   - `HANDOFF_AUTO_APPROVE=1` (`run.py --auto-approve`, `/harness approve auto`): 그대로 진행
+   - 아니면 선택창: 수정된 하네스로 진행 / 하네스 없이 진행 / 시작하지 않음. UI가 없으면 시작하지 않는다.
+
+제외된 단계는 TODO에 건너뜀(이유: `적용 검사 …`)으로 들어가고, 제외된 규칙은 시스템 프롬프트에 넣지 않는다. 세션의 `handoff` 항목에 제외한 규칙·단계와 기록대로 못 하는 핵심 단계가 남는다.
+
+예 (discordbot, "테스트 돌려서 결과만 알려줘. 코드는 고치지 마", Linux 컨테이너):
+```
+── 적용 검사
+  환경: 프로그램 date ✓, launchctl ✗, id ✓, grep ✓, head ✓, cut ✓, tail ✓
+  S1 하위 에이전트 위임: pi에 delegate 도구 없음 → 제외
+  S2 [핵심] 결과 확인: launchctl 없음 → 핵심 단계라 남기고 대체하지 않음 (handoff_ask)
+  지시: 규칙 3개, 단계 0개 제외
+  R2 필수: 재시도 간격의 기본값을 평균 20분으로 설정하고, … → 제외: 이번 지시는 재시도 요청 간격을 설정하라는 내용이 아니다.
+── 수정된 하네스 (이번 지시에 적용)
+[전역] 전역 v1
+  R1 필수: 할당 받으면 인평방에 보내지 말고 사용자에게 DM으로 보낸다.
+[작업] 동작 검증·모니터링 v1
+  S2 [핵심] 결과 확인 ⚠ launchctl 없음
+  R3 금지: 전공에 컴퓨터/인공지능/ai라는 단어가 없으면 트래킹하지 않는다.
+  R5 필수: 알림에는 이름, 파트, 인원만 보낸다.
+```
+이어서 "수정된 하네스로 진행"을 고르면, pi는 launchctl 대신 다른 방식을 쓰기 전에 `handoff_ask`로 물었다.
 
 ## handoff TODO
 
 omp의 `todo`, Codex의 `update_plan`, Claude Code의 `TodoWrite`처럼 진행 순서를 목록으로 보여 주고 갱신한다(`extension/todo.ts`). 차이는 **목록을 모델이 쓰지 않는다**는 점이다. 고른 작업 하네스의 절차(`procedure`)를 확장이 그대로 목록으로 만든다.
 
-- **만들기:** 작업 하네스의 단계마다 항목 하나. 단계명, 능력, 핵심/가끔, 과거 지지도, 과거 명령 예, 이 환경에 없는 바이너리가 들어간다. 전역 하네스는 규칙만 있어 항목이 없다.
+- **만들기:** 수정된 하네스의 작업 하네스 단계마다 항목 하나(id는 적용 검사의 S 번호). 단계명, 능력, 핵심/가끔, 과거 지지도, 과거 명령 예, 기록대로 못 하는 이유가 들어간다. 적용 검사에서 제외된 단계는 건너뜀으로 시작한다. 전역 하네스는 규칙만 있어 항목이 없다.
 - **모델에게:** 시스템 프롬프트에 규칙·완료 조건과 함께 id 붙은 목록으로 들어간다. pi는 `handoff_todo`로 갱신한다.
   - `start`: 시작한 단계
   - `done`: 끝난 단계
@@ -108,32 +145,24 @@ omp의 `todo`, Codex의 `update_plan`, Claude Code의 `TodoWrite`처럼 진행 �
   - ① `harness.list` 결과 수
   - ② 선택된 하네스와 선택 이유 (선택 자체는 pi 모델 호출 1번)
   - ③ `harness.get`: 버전, 단계 수, 활성 규칙 수
-  - ④ 바이너리 확인 결과
-  - ⑤ handoff TODO 항목 수
-  - ⑥ 시스템 프롬프트에 붙인 글자 수 (`/harness show`로 전문 확인)
-  - ⑦ 실행 불가 핵심 단계에서 진행·중단 여부
+  - ④ 적용 검사: 환경(프로그램별 ✓/✗, 기록대로 못 하는 단계), 지시(제외한 규칙·단계 수)
+  - ⑤ 진행 확인: 자동 / 사용자 선택 / UI 없음, 결과
+  - ⑥ handoff TODO 항목 수와 건너뜀 수
+  - ⑦ 시스템 프롬프트에 붙인 글자 수 (`/harness show`로 전문 확인)
   - 각 단계의 소요 시간, 리마인더 발송
 - **실행 중:** 도구 호출과 분류된 단계, `handoff_todo` 갱신
 - **끝날 때:** 도구 호출 수, 끝나지 않은 핵심 단계, 건너뛴 단계와 이유, done인데 그 단계 도구 호출이 없는 항목, 하네스 밖 단계
 
-예 (`--scenario gir`, "울산 seed 245로 학습 돌리고 결과 보고해", `-p` 모드 stderr, 컨테이너에 conda 없음):
+예 (`--scenario gir`, "울산 seed 245로 학습 돌리고 결과 보고해", `--auto-approve`, `-p` 모드 stderr, 컨테이너에 conda·GPU 없음):
 ```
-[handoff-dev] ② 선택 (gpt-6-luna): 실험 실행 — 울산 데이터로 seed 245 학습을 실행해 달라는 요청입니다. · 3218ms
-[handoff-dev] ④ 환경 확인: nvidia-smi ✗, conda ✗, git ✓ · 5ms
-[handoff-dev] ⑤ TODO: 절차 8단계 (핵심 4) → handoff TODO
-[handoff-dev] ⑦ 실행 불가 핵심 단계 확인: 진행 (실험 실행 / 학습 실행: conda 없음)
-[handoff-dev] TODO start 1
-[handoff-dev] 도구 read → 코드 읽기
-[handoff-dev] TODO done 1
-[handoff-dev] TODO skip 2,3
-[handoff-dev] 도구 handoff_ask → (단계 분류 없음)
-[handoff-dev] ⟳ 종료 전 리마인더 1/2: TODO 5개 열림
-[handoff-dev] TODO skip 5,6,7,8
-[handoff-dev] handoff TODO 7/8
-[handoff-dev] ✓ 1. 코드 읽기 (핵심) · 도구 4회
-[handoff-dev] – 3. GPU 확인 ⚠ nvidia-smi 없음 — 관련 코드 변경이 필요 없으며 이 환경에 nvidia-smi가 없어 …
-[handoff-dev] ○ 4. 학습 실행 (핵심) ⚠ conda 없음
-[handoff-dev] 핵심 단계 미완료: 4. 학습 실행
+[handoff-dev] ② 선택 (gpt-6-luna): 실험 실행 — 울산 데이터로 seed 245 학습을 실행하는 실험 요청이다. … · 3480ms
+[handoff-dev] ③ harness.get: 전역 v1 (단계 0, 규칙 1/1), 실험 실행 v4 (단계 8, 규칙 2/2) · 13ms
+[handoff-dev] ④ 적용 검사 · 환경: 프로그램 nvidia-smi ✗, conda ✗, grep ✓, tail ✓, jq ✓, git ✓ / 기록대로 못 하는 단계 S3 GPU 확인, S4 학습 실행, S5 테스트 실행 · 11ms
+[handoff-dev] ④ 적용 검사 · 지시 (gpt-6-luna): 규칙 0개, 단계 3개 제외 · 7028ms
+[handoff-dev] ⑤ 진행 확인: 수정된 하네스로 진행 · 자동 (HANDOFF_AUTO_APPROVE)
+[handoff-dev] ⑥ TODO: 8개 (건너뜀 5) → handoff TODO
+[handoff-dev] ⑦ 적용: 시스템 프롬프트에 2,623자 추가 (/harness show)
+[handoff-dev] 핵심 단계 미완료: 4. 학습 실행, 7. 결과 확인
 ```
 
 docker로 직접 띄울 때는 `-e HANDOFF_MODE=dev`를 더한다.

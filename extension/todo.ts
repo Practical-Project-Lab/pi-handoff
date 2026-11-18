@@ -1,31 +1,20 @@
 /**
- * The handoff TODO: the chosen harnesses' procedure as a todo list, the way omp's `todo` / Codex's `update_plan` /
- * Claude Code's TodoWrite show the agent's plan, except the plan is not written by the model: it is the user's past
- * procedure for this kind of task, seeded by the extension from the harness.
+ * The handoff TODO: the modified harness's procedure (check.ts) as a todo list, the way omp's `todo` / Codex's
+ * `update_plan` / Claude Code's TodoWrite show the agent's plan, except the plan is not written by the model: it is the
+ * user's past procedure for this kind of task, seeded by the extension.
  *
- * - seeded mechanically from `procedure` of every task harness (global harnesses have rules only)
+ * - one item per procedure step of every task harness (global harnesses have rules only); steps the applicability
+ *   check excluded start as skipped, with the reason
  * - pi updates it with the `handoff_todo` tool: start / done / skip (with a reason) / add (a step the harness lacks)
  * - every tool call is also classified into a procedure step (dev.ts classify) and counted on the matching item, so
  *   the list shows which steps really ran, whatever the model reports
  */
 
+import type { StepCheck } from "./check.ts";
 import { classify } from "./dev.ts";
+import { PI_TOOL } from "./harness.ts";
 
 export type Status = "pending" | "in_progress" | "done" | "skipped";
-
-export interface TodoStep {
-	step: string;
-	capability: string;
-	core: boolean;
-	support: string;
-	binding?: { kind: string; command?: string; path?: string };
-	requires?: string[];
-}
-export interface TodoHarness {
-	name: string;
-	scope: "task" | "global";
-	procedure: TodoStep[];
-}
 
 export interface TodoItem {
 	id: number;
@@ -35,38 +24,39 @@ export interface TodoItem {
 	core: boolean;
 	support?: string;
 	example?: string; // the recorded command / path, in pi tool terms
-	absent: string[]; // binaries this step needs that are not installed here
+	blockers: string[]; // why pi cannot run the step as recorded (check.ts)
+	notes: string[];
 	status: Status;
 	reason?: string; // why it was skipped
 	runs: number; // tool calls classified into this step
 }
 
 const MARK: Record<Status, string> = { pending: "○", in_progress: "▶", done: "✓", skipped: "–" };
-const PI_TOOL: Record<string, string> = { shell: "bash", read: "read", edit: "edit", write: "write", search: "grep" };
 
 export class HarnessTodo {
 	readonly items: TodoItem[] = [];
 	/** tool calls classified into steps no item has */
 	readonly outside = new Map<string, number>();
 
-	constructor(harnesses: TodoHarness[], missing: Set<string>) {
-		for (const h of harnesses.filter((x) => x.scope === "task"))
-			for (const s of h.procedure) {
-				const b = s.binding;
-				const how = b?.command ?? b?.path;
-				this.items.push({
-					id: this.items.length + 1,
-					harness: h.name,
-					step: s.step,
-					text: `${s.step}: ${s.capability}`,
-					core: s.core,
-					support: s.support,
-					example: how && b ? `(\`${PI_TOOL[b.kind] ?? b.kind}\`) \`${how.slice(0, 200)}\`` : undefined,
-					absent: (s.requires ?? []).filter((r) => missing.has(r)),
-					status: "pending",
-					runs: 0,
-				});
-			}
+	constructor(steps: StepCheck[]) {
+		for (const s of steps) {
+			const b = s.step.binding;
+			const how = b?.command ?? b?.path;
+			this.items.push({
+				id: s.id,
+				harness: s.harness.name,
+				step: s.step.step,
+				text: `${s.step.step}: ${s.step.capability}`,
+				core: s.step.core,
+				support: s.step.support,
+				example: how && b ? `(\`${PI_TOOL[b.kind] ?? b.kind}\`) \`${how.slice(0, 200)}\`` : undefined,
+				blockers: s.blockers,
+				notes: s.notes,
+				status: s.exclude ? "skipped" : "pending",
+				reason: s.exclude && `적용 검사 ${s.exclude}`,
+				runs: 0,
+			});
+		}
 	}
 
 	open(): TodoItem[] {
@@ -89,7 +79,8 @@ export class HarnessTodo {
 		if (op === "view") return undefined;
 		if (op === "add") {
 			if (!text?.trim()) return "add에는 text가 필요하다";
-			this.items.push({ id: this.items.length + 1, harness: "", step: "", text: text.trim(), core: false, absent: [], status: "pending", runs: 0 });
+			const id = Math.max(0, ...this.items.map((i) => i.id)) + 1;
+			this.items.push({ id, harness: "", step: "", text: text.trim(), core: false, blockers: [], notes: [], status: "pending", runs: 0 });
 			return undefined;
 		}
 		const status: Status | undefined = op === "start" ? "in_progress" : op === "done" ? "done" : op === "skip" ? "skipped" : undefined;
@@ -100,7 +91,7 @@ export class HarnessTodo {
 		if (status === "skipped" && !reason?.trim()) return "skip에는 reason(이번 지시에 해당하지 않는 이유)이 필요하다";
 		for (const item of this.items.filter((i) => ids.includes(i.id))) {
 			item.status = status;
-			if (status === "skipped") item.reason = reason?.trim();
+			item.reason = status === "skipped" ? reason?.trim() : undefined;
 		}
 		return undefined;
 	}
@@ -113,10 +104,9 @@ export class HarnessTodo {
 			if (item.harness) line += `[${item.harness} · ${item.core ? "핵심" : "가끔"} · 과거 ${item.support}] `;
 			line += item.text;
 			if (item.example) line += ` — 과거 예 ${item.example}`;
-			if (item.absent.length)
-				line += item.core
-					? ` ⚠ 이 환경에 없음: ${item.absent.join(", ")}. 다른 방식으로 대체하지 말고 handoff_ask로 묻는다`
-					: ` ⚠ 이 환경에 없음: ${item.absent.join(", ")}. 다른 방식으로 대체하지 말고 skip한다`;
+			if (item.blockers.length && item.status !== "skipped")
+				line += ` ⚠ 이 환경에서 기록대로 할 수 없음: ${item.blockers.join(", ")}. 다른 방식으로 대체하지 말고 handoff_ask로 묻는다`;
+			if (item.notes.length) line += ` (참고: ${item.notes.join(", ")}. 이번 작업의 해당 파일을 찾아 쓴다)`;
 			if (item.reason) line += ` (건너뜀: ${item.reason})`;
 			lines.push(line);
 		}
@@ -135,7 +125,7 @@ export class HarnessTodo {
 			}
 			let line = `   ${MARK[item.status]} ${item.id}. ${item.harness ? item.step : item.text}${item.core ? " (핵심)" : ""}`;
 			if (detail && item.harness) line += item.runs ? ` · 도구 ${item.runs}회` : item.status === "done" ? " · 도구 증거 없음" : "";
-			if (item.absent.length) line += ` ⚠ ${item.absent.join(", ")} 없음`;
+			if (item.blockers.length && item.status !== "skipped") line += ` ⚠ ${item.blockers.join(", ")}`;
 			if (item.reason) line += ` — ${item.reason.slice(0, 60)}`;
 			out.push(line);
 		}
