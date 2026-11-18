@@ -37,33 +37,31 @@ sequenceDiagram
 
 ## 실행
 
-필요한 것: Docker(또는 colima), Python 3, 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). 하네스 생성(`build`, `publish`)과 `--scenario gir`에는 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
+필요한 것: Node(npm), Python 3, Docker(또는 colima, rag 서버용), 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). 하네스 생성(`build`, `publish`)과 `--scenario gir`에는 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
 
-**프로젝트마다 rag 서버가 따로 있다.** 에피소드 DB와 하네스가 모두 프로젝트별로 나뉜다. 프로젝트 이름은 작업 디렉터리 이름이고, `--project`로 바꿀 수 있다.
+pi는 이 머신에 직접 설치해서 돌리고, Docker에는 프로젝트별 rag 서버만 띄운다. **프로젝트마다 rag 서버가 따로 있다.** 에피소드 DB와 하네스가 모두 프로젝트별로 나뉜다. 프로젝트 이름은 작업 디렉터리 이름이고, `--project`로 바꿀 수 있다.
 
 ```sh
+python3 run.py install                                         # 처음 한 번: pi 0.73.1 설치(npm -g) + 이 확장을 pi에 연결
 cd ~/ColabProjects/discordbot && python3 <pi-handoff>/run.py   # discordbot 프로젝트의 rag 서버로 pi 실행
+cd ~/ColabProjects/discordbot && pi                            # 위를 한 번 한 폴더에서는 그냥 pi도 같은 서버를 쓴다
 python3 run.py --scenario gir                                   # gir 프로젝트 + GIR 모양 저장소. 지시 예: 울산 seed 245로 학습 돌리고 결과 보고해
 python3 run.py ingest --project discordbot <claude-code·omp 세션.jsonl>...   # 프로젝트 rag 서버에 세션 넣기
 python3 run.py build --project discordbot                      # 그 세션으로 하네스 생성 후 서버에 올리기 (Codex, 수 분)
 python3 run.py publish --project gir --workspace <handoff 작업공간>          # 이미 만든 handoff 작업공간을 올리기
-python3 run.py projects                                        # 프로젝트, 서버 상태, 하네스 수
+python3 run.py projects                                        # 프로젝트, 서버 상태, 하네스 수, 주소, 연결된 폴더
 python3 run.py stop [--project discordbot]                     # rag 서버 정지 (데이터는 .data/projects/에 남음)
 python3 run.py --dev                                           # 개발 모드로 pi 실행 (아래 "모드")
-python3 run.py --shell                                         # pi 대신 같은 설정의 컨테이너 bash
-python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시"   # 이미지 재빌드, UI 없이 한 번
+python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시"   # rag 서버 이미지 재빌드, UI 없이 한 번
 ```
 
-- **로그인:** 처음 한 번 pi 안에서 `/login`으로 ChatGPT(Codex)에 로그인한다. OAuth 콜백은 `127.0.0.1:1455`로 전달되고, 로그인 정보는 `~/.pi`(`PI_HOME`)에 남는다.
-- **기본 모델:** `--provider openai-codex --model gpt-6-luna`. pi 0.73에 내장된 ChatGPT 모델 목록이 오래돼서, 처음 실행할 때 `models.json`을 `~/.pi/agent/`에 넣는다.
-- **컨테이너:** 네트워크 `pi-handoff` 위에서 돈다.
-  - `pi-handoff-rag-<프로젝트>`: rag_db 이미지다. 항상 켜져 있다(`--restart unless-stopped`).
-    - 데이터는 `.data/projects/<프로젝트>/rag/episodes.db`, 하네스는 `.data/projects/<프로젝트>/harnesses/`(읽기 전용)에 있다.
-    - 이 머신에서는 docker가 고른 `127.0.0.1` 포트로 접근한다(`docker port`).
-  - `pi-handoff`: 실행마다 새로 띄우는 pi다. 그 프로젝트의 서버(`http://pi-handoff-rag-<프로젝트>:8765/mcp`)를 쓴다.
-    - 작업 디렉터리를 같은 절대 경로로 마운트한다. colima를 쓰면 작업 디렉터리가 홈 아래에 있어야 한다.
-    - git, ripgrep, fd, jq, python3, uv가 들어 있다.
-    - uv가 받은 Python과 패키지, 프로젝트 venv는 docker 볼륨(`pi-handoff-uv`, `pi-handoff-cache`)에 둔다. venv 경로는 `UV_PROJECT_ENVIRONMENT`로 지정해서 작업 디렉터리에 Linux용 `.venv`를 만들지 않는다.
+- **pi:** `run.py install`이 `@mariozechner/pi-coding-agent@0.73.1`을 `npm install -g`로 설치하고, `~/.pi/agent/extensions/pi-handoff`를 이 저장소의 `extension/`에 심볼릭 링크로 연결한다. 그래서 어느 폴더에서 `pi`를 켜도 확장이 로드되고, 확장 코드를 고치면 다음 pi 실행에 바로 반영된다. pi 설정 위치는 pi 규칙대로 `PI_CODING_AGENT_DIR`(기본 `~/.pi/agent`)이다.
+- **로그인:** 처음 한 번 pi 안에서 `/login`으로 ChatGPT(Codex)에 로그인한다. 로그인 정보는 `~/.pi/agent/auth.json`에 남는다.
+- **기본 모델:** `run.py`는 `--provider openai-codex --model gpt-6-luna`로 켠다. pi 0.73에 내장된 ChatGPT 모델 목록이 오래돼서 `install`이 `models.json`을 `~/.pi/agent/`에 넣는다.
+- **어느 서버를 쓰나:** `run.py`는 `HANDOFF_SERVER_URL`을 그 프로젝트 서버로 넣어 pi를 켜고, 그 폴더를 `~/.pi/agent/pi-handoff.json`에 기록한다. 그냥 `pi`를 켜면 확장이 이 기록에서 현재 폴더(또는 그 상위 폴더)의 서버를 찾는다. 기록에 없는 폴더에서는 하네스 없이 진행하고 그렇다고 알린다.
+- **rag 서버 컨테이너** `pi-handoff-rag-<프로젝트>`: rag_db 이미지다. 항상 켜져 있다(`--restart unless-stopped`).
+  - 데이터는 `.data/projects/<프로젝트>/rag/episodes.db`, 하네스는 `.data/projects/<프로젝트>/harnesses/`(읽기 전용)에 있다.
+  - 이 머신에서는 프로젝트마다 고정된 `127.0.0.1` 포트(`.data/projects/<프로젝트>/port`)로 접근한다. 그래서 기록된 주소가 재시작 뒤에도 유효하다.
 - **`build`:** 프로젝트 서버의 전체 세션으로 `handoff build`를 돌린다. 작업공간은 `.data/projects/<프로젝트>/workspace`다. 승인된 하네스를 `handoff.harness/v1`으로 내보내 서버 하네스 디렉터리에 둔다.
 - **`--scenario gir`:**
   - `gir` 프로젝트에 하네스가 없으면 GIR omp 세션을 넣고, infolab에서 만든 GIR 하네스를 올린다.
@@ -73,7 +71,7 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
-| `HANDOFF_SERVER_URL` | `http://localhost:8765/mcp` (`run.py`는 프로젝트 서버) | 프로젝트 rag 서버 MCP 주소 |
+| `HANDOFF_SERVER_URL` | 없음 (`run.py`가 프로젝트 서버로 넣음) | 프로젝트 rag 서버 MCP 주소. 없으면 `~/.pi/agent/pi-handoff.json`에서 현재 폴더의 서버를 찾는다 |
 | `HANDOFF_PROJECT_REPO` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: repo_id로 범위 지정 |
 | `HANDOFF_PROJECT_PATH` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: 경로로 범위 지정 |
 | `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 적용 검사를 거친 하네스를 묻지 않고 적용. 없으면 사용자에게 묻고, UI가 없으면(`pi -p`) 작업 하네스가 있을 때 시작하지 않는다 |
@@ -98,7 +96,7 @@ pi 안 명령: `/harness status | list | show | approve auto | approve ask | dev
 
 제외된 단계는 TODO에 건너뜀(이유: `적용 검사 …`)으로 들어가고, 제외된 규칙은 시스템 프롬프트에 넣지 않는다. 세션의 `handoff` 항목에 제외한 규칙·단계와 기록대로 못 하는 핵심 단계가 남는다.
 
-예 (discordbot, "테스트 돌려서 결과만 알려줘. 코드는 고치지 마", Linux 컨테이너):
+예 (discordbot, "테스트 돌려서 결과만 알려줘. 코드는 고치지 마", Linux 컨테이너에서 돌리던 때. Mac에서는 `launchctl ✓`):
 ```
 ── 적용 검사
   환경: 프로그램 date ✓, launchctl ✗, id ✓, grep ✓, head ✓, cut ✓, tail ✓
@@ -153,7 +151,7 @@ omp의 `todo`, Codex의 `update_plan`, Claude Code의 `TodoWrite`처럼 진행 �
 - **실행 중:** 도구 호출과 분류된 단계, `handoff_todo` 갱신
 - **끝날 때:** 도구 호출 수, 끝나지 않은 핵심 단계, 건너뛴 단계와 이유, done인데 그 단계 도구 호출이 없는 항목, 하네스 밖 단계
 
-예 (`--scenario gir`, "울산 seed 245로 학습 돌리고 결과 보고해", `--auto-approve`, `-p` 모드 stderr, 컨테이너에 conda·GPU 없음):
+예 (`--scenario gir`, "울산 seed 245로 학습 돌리고 결과 보고해", `--auto-approve`, `-p` 모드 stderr, conda·GPU 없는 환경):
 ```
 [handoff-dev] ② 선택 (gpt-6-luna): 실험 실행 — 울산 데이터로 seed 245 학습을 실행하는 실험 요청이다. … · 3480ms
 [handoff-dev] ③ harness.get: 전역 v1 (단계 0, 규칙 1/1), 실험 실행 v4 (단계 8, 규칙 2/2) · 13ms
@@ -165,23 +163,21 @@ omp의 `todo`, Codex의 `update_plan`, Claude Code의 `TodoWrite`처럼 진행 �
 [handoff-dev] 핵심 단계 미완료: 4. 학습 실행, 7. 결과 확인
 ```
 
-docker로 직접 띄울 때는 `-e HANDOFF_MODE=dev`를 더한다.
+`run.py` 없이 켤 때는 `HANDOFF_MODE=dev pi`.
 
 ## 동작 세부
 - **선택:** 지시마다 `harness.list`로 받은 작업 하네스 중 맞는 것을 pi의 현재 모델이 고른다. 기준은 주된 작업 종류 하나이고, 지시가 다른 종류 작업을 별도 단계로 요구할 때만 더 고른다. 전역 하네스는 항상 붙인다.
 - **적용:** 규칙·완료 조건과 handoff TODO는 그 지시 하나의 시스템 프롬프트 뒤에만 붙고, 세션에는 저장되지 않는다. 세션에는 어떤 하네스(id, 버전)를 썼는지(`handoff`)와 TODO 상태(`handoff-todo`)만 `custom` 항목으로 남는다.
   - 바인딩의 도구 종류는 pi 도구 이름으로 바꿔 보여 준다(shell→bash, read, edit, write, search→grep).
   - 에피소드 원문은 받지도 보여 주지도 않는다.
-- **환경 확인:** 하네스 단계의 `requires`(tmux, nvidia-smi, conda …)를 `command -v`로 확인한다.
-  - 핵심 단계에 필요한 것이 없으면, 시작 전에 다른 방식으로 대체하지 않고 진행할지 묻는다.
-  - 가끔 하는 단계면 건너뛰라고 표시한다.
+- **적용 검사:** 위 "적용 검사" 절. 환경(도구·프로그램·경로)과 지시(규칙·단계)를 확인하고 수정된 하네스를 출력한 뒤 진행 여부를 정한다.
 - **오류:** 서버에 연결할 수 없으면 오류를 알리고 하네스 없이 진행한다.
 - **TODO:**
   - 맞는 하네스가 없을 때 서버가 새로 생성하기
   - `handoff_ask`를 서버가 과거 기록으로 먼저 답하기
   - 하네스 주기적 갱신
 
-## 검증 (2026-11-16, Mac + colima)
+## 검증 (2026-11-16, Mac + colima, pi는 당시 Docker 컨테이너)
 
 `--scenario gir`을 RPC 모드로 실행하고, 확인창과 입력창은 스크립트가 답했다.
 1. 지시 "울산 seed 245로 학습 돌리고 결과 보고해" → `harness.list`(GIR 13개) → pi 모델이 `실험 실행` 선택 → `harness.get`.

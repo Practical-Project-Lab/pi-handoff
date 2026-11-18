@@ -14,7 +14,8 @@
  * goes straight to the user.
  *
  * Environment:
- *   HANDOFF_SERVER_URL    the project's rag server MCP endpoint (default http://localhost:8765/mcp)
+ *   HANDOFF_SERVER_URL    the project's rag server MCP endpoint (run.py sets it). Unset: the folder's server recorded
+ *                         by run.py in <pi agent dir>/pi-handoff.json, so plain `pi` in a registered folder works
  *   HANDOFF_PROJECT_REPO  only for a server shared by several projects: scope by repo_id (owner/name)
  *   HANDOFF_PROJECT_PATH  only for a server shared by several projects: scope by project path
  *   HANDOFF_AUTO_APPROVE  "1": apply the modified harness without asking (otherwise the user is asked; with no UI to
@@ -23,6 +24,9 @@
  *                         default "user". Switch at runtime with `/harness dev on|off`.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
 import { StringEnum } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
@@ -34,7 +38,7 @@ import { HarnessTodo } from "./todo.ts";
 const PROTOCOL_VERSION = "2026-07-28";
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const env = process.env;
-const serverUrl = env.HANDOFF_SERVER_URL ?? "http://localhost:8765/mcp";
+const agentDir = env.PI_CODING_AGENT_DIR?.replace(/^~(?=\/|$)/, homedir()) ?? join(homedir(), ".pi", "agent");
 const NUDGE_AFTER = 12; // tool calls without a handoff_todo update before reminding mid-run
 const MAX_NUDGES = 2; // per TODO update
 const MAX_STOP_REMINDERS = 2; // per instruction
@@ -45,11 +49,36 @@ interface Applied {
 	todo: HarnessTodo;
 }
 
+// ---- the project's rag server -----------------------------------------------------------------------------------------
+
+interface Server {
+	url: string;
+	project?: string; // from the folder registry
+}
+
+/** HANDOFF_SERVER_URL, else the registered folder (run.py `register`) that contains cwd, the deepest one. */
+function serverFor(cwd: string): Server | undefined {
+	if (env.HANDOFF_SERVER_URL) return { url: env.HANDOFF_SERVER_URL };
+	const file = join(agentDir, "pi-handoff.json");
+	if (!existsSync(file)) return undefined;
+	const data: unknown = JSON.parse(readFileSync(file, "utf8"));
+	const projects = data && typeof data === "object" && "projects" in data && data.projects && typeof data.projects === "object" ? data.projects : {};
+	let best: (Server & { depth: number }) | undefined;
+	for (const [project, entry] of Object.entries(projects)) {
+		if (!entry || typeof entry !== "object" || !("url" in entry) || !("paths" in entry) || !Array.isArray(entry.paths)) continue;
+		for (const path of entry.paths) {
+			if (typeof path !== "string" || (cwd !== path && !cwd.startsWith(path + sep))) continue;
+			if (!best || path.length > best.depth) best = { url: String(entry.url), project, depth: path.length };
+		}
+	}
+	return best && { url: best.url, project: best.project };
+}
+
 // ---- MCP client (stateless JSON-RPC over HTTP, protocol 2026-07-28) ---------------------------------------------------
 
 let rpcId = 0;
-async function callTool<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-	const res = await fetch(serverUrl, {
+async function callTool<T>(url: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+	const res = await fetch(url, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -60,7 +89,7 @@ async function callTool<T>(name: string, args: Record<string, unknown>, signal?:
 		}),
 		signal,
 	});
-	if (!res.ok) throw new Error(`${serverUrl}: HTTP ${res.status}`);
+	if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
 	const msg: unknown = await res.json();
 	if (!msg || typeof msg !== "object") throw new Error(`${name}: not a JSON-RPC response`);
 	if ("error" in msg) throw new Error(`${name}: ${JSON.stringify(msg.error)}`);
@@ -179,17 +208,17 @@ export default function piHandoff(pi: ExtensionAPI) {
 		return new Set(r.stdout.split("\n").map((s) => s.trim()).filter(Boolean));
 	}
 
-	async function prepare(ctx: ExtensionContext, instruction: string): Promise<Applied> {
+	async function prepare(ctx: ExtensionContext, instruction: string, server: Server): Promise<Applied> {
 		let t = Date.now();
 		const ms = () => `${Date.now() - t}ms${((t = Date.now()), "")}`;
-		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() }, ctx.signal);
+		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>(server.url, "harness.list", { project: project() }, ctx.signal);
 		const tasks = summaries.filter((s) => s.scope === "task");
 		dev?.stage(`① harness.list: ${summaries.length}개 (전역 ${summaries.length - tasks.length}, 작업 ${tasks.length}) · ${ms()}`);
 		const picked = await selectTasks(ctx, instruction, tasks);
 		const names = picked.ids.map((id) => tasks.find((s) => s.id === id)?.name ?? id);
 		dev?.stage(`② 선택 (${ctx.model?.id ?? "?"}): ${names.join(", ") || "없음"} — ${picked.reason.slice(0, 120)} · ${ms()}`);
 		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked.ids];
-		const harnesses = ids.length ? (await callTool<{ harnesses: Harness[] }>("harness.get", { ids }, ctx.signal)).harnesses : [];
+		const harnesses = ids.length ? (await callTool<{ harnesses: Harness[] }>(server.url, "harness.get", { ids }, ctx.signal)).harnesses : [];
 		dev?.stage(`③ harness.get: ${harnesses.map((h) => `${h.name} v${h.version} (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`).join(", ") || "없음"} · ${ms()}`);
 		const checked = await checkEnvironment(harnesses, ctx.cwd, (names) => missingPrograms(names, ctx.cwd));
 		const programs = [...checked.programs].map(([p, ok]) => `${p}${ok ? " ✓" : " ✗"}`).join(", ") || "없음";
@@ -216,12 +245,19 @@ export default function piHandoff(pi: ExtensionAPI) {
 		current = undefined;
 		callsSinceUpdate = nudges = stopReminders = 0;
 		ctx.ui.setWidget("handoff-todo", undefined);
+		const server = serverFor(ctx.cwd);
+		if (!server) {
+			ctx.ui.setStatus("handoff", "handoff: 이 폴더에 연결된 rag 서버 없음");
+			print(ctx, ["이 폴더에 연결된 rag 서버가 없어 하네스 없이 진행합니다. 프로젝트 폴더에서 python3 <pi-handoff>/run.py로 한 번 실행하면 연결됩니다."], "warning");
+			return { action: "continue" };
+		}
 		dev = devMode ? new DevView(ctx) : undefined;
 		dev?.start(event.text);
+		dev?.stage(`서버: ${server.url}${server.project ? ` (등록된 폴더 → ${server.project})` : " (HANDOFF_SERVER_URL)"}`);
 		ctx.ui.setStatus("handoff", "handoff: 하네스 요청 중…");
 		let applied: Applied;
 		try {
-			applied = await prepare(ctx, event.text);
+			applied = await prepare(ctx, event.text, server);
 		} catch (e) {
 			ctx.ui.setStatus("handoff", "handoff: 오류");
 			dev?.stage(`✗ 오류: ${(e as Error).message}`);
@@ -254,7 +290,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 		showTodo(ctx);
 		pi.appendEntry("handoff", {
 			instruction: event.text,
-			server: serverUrl,
+			server: server.url,
 			harnesses: checked.harnesses.map((h) => ({ id: h.id, name: h.name, version: h.version })),
 			excluded_rules: checked.rules.filter((r) => r.exclude).map((r) => ({ harness: r.harness.id, rule: r.rule.id, reason: r.exclude })),
 			excluded_steps: checked.steps.filter((s) => s.exclude).map((s) => ({ harness: s.harness.id, step: s.step.step, reason: s.exclude })),
@@ -377,7 +413,9 @@ export default function piHandoff(pi: ExtensionAPI) {
 				ctx.ui.setWidget("handoff-todo", undefined);
 				ctx.ui.setStatus("handoff", enabled ? "handoff: 켜짐" : "handoff: 꺼짐");
 			} else if (sub === "list") {
-				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() });
+				const server = serverFor(ctx.cwd);
+				if (!server) return ctx.ui.notify("이 폴더에 연결된 rag 서버가 없습니다.", "warning");
+				const { harnesses } = await callTool<{ harnesses: Summary[] }>(server.url, "harness.list", { project: project() });
 				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
 			} else if (sub === "show") {
 				ctx.ui.notify(current ? [...report(current.checked), "── 시스템 프롬프트에 붙인 내용", render(current)].join("\n") : "이번 지시에 적용된 하네스가 없습니다.", "info");
@@ -396,7 +434,9 @@ export default function piHandoff(pi: ExtensionAPI) {
 						(current.todo.items.length ? `\n${current.todo.forUser(devMode).join("\n")}` : "")
 					: "이번 지시에 적용된 하네스가 없습니다.";
 				const approve = autoApprove ? "자동 진행" : "확인 후 진행";
-				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
+				const server = serverFor(ctx.cwd);
+				const where = server ? `${server.url}${server.project ? ` (등록된 폴더 → ${server.project})` : ""}` : "연결 없음";
+				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  서버: ${where}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
 				ctx.ui.notify(`알 수 없는 하위 명령: ${sub}`, "warning");
 			}
