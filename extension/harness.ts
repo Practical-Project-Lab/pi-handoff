@@ -8,6 +8,7 @@ export interface Binding {
 	command?: string;
 	path?: string;
 	recorded_tool?: string;
+	share?: string;
 }
 export interface Step {
 	step: string;
@@ -23,20 +24,29 @@ export interface Rule {
 	rule: string;
 	condition?: string;
 	example?: string;
-	exceptions: { allow: string; until?: string | null; active?: boolean }[];
+	evidence: string[];
+	exceptions: { allow: string; until?: string | null; evidence?: string; ended?: boolean; active?: boolean }[];
+	superseded_by: string | null;
 	active?: boolean;
 }
 export interface Harness {
+	format: "handoff.harness/v1";
 	id: string;
 	name: string;
 	scope: "task" | "global";
+	project: { repo_id?: string | null; path?: string | null };
 	version: number;
+	status: "approved" | "draft";
+	source?: string;
+	updated?: string;
+	recorded_with?: string;
 	trigger: string;
 	procedure: Step[];
-	loops?: { from: string; to: string }[];
+	loops?: { from: string; to: string; count?: number }[];
 	rules: Rule[];
 	done_when: string[];
-	clarifications?: { question: string; steps: string[]; rules: string[] }[];
+	clarifications?: { question: string; steps: string[]; rules: string[]; bindings?: string[] }[];
+	evidence: string[];
 }
 export interface Summary {
 	id: string;

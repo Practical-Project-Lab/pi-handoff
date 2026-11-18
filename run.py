@@ -260,7 +260,7 @@ def main_pi(argv: list[str]) -> None:
     if args.scenario == "gir":
         workdir = (args.workdir or scenario_gir()).expanduser().resolve()
     register(project, workdir)
-    env = {**os.environ, "HANDOFF_SERVER_URL": f"{host_url(project)}/mcp"}
+    env = {**os.environ, "HANDOFF_SERVER_URL": f"{host_url(project)}/mcp", "HANDOFF_PROJECT": project}
     if args.auto_approve:
         env["HANDOFF_AUTO_APPROVE"] = "1"
     if args.dev:

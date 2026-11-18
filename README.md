@@ -1,29 +1,37 @@
 # pi-handoff
 
-[pi](https://github.com/badlogic/pi-mono) 코딩 에이전트 플러그인이다. pi는 지시를 받을 때마다 **rag 서버에서 이 사용자의 작업 방식(하네스)** 을 받아 그대로 따른다. 하네스는 과거 세션에서 뽑은 절차, 금지·필수 규칙, 완료 조건이다. 에이전트나 세션이 바뀌어도(인수인계) 같은 지시에 같은 방식으로 일하게 하는 것이 목적이다.
+[pi](https://github.com/badlogic/pi-mono) 코딩 에이전트 플러그인이다. pi는 지시를 받을 때마다 **이 사용자의 작업 방식(하네스)** 을 골라 그대로 따른다. 하네스는 그 작업 종류를 어떤 단계로, 어떤 순서로 하는지(절차)와 사용자가 정한 금지·필수 규칙, 완료 조건이다. 에이전트나 세션이 바뀌어도(인수인계) 같은 지시에 같은 방식으로 일하게 하는 것이 목적이다.
 
 | 구성 | 저장소 | 상태 |
 |---|---|---|
-| pi 플러그인 | 이 저장소 `extension/index.ts` | 구현 |
-| rag 서버 (에피소드 저장·검색 + 하네스 MCP) | [rag_db](https://github.com/Practical-Project-Lab/rag_db) `dev` (`api/HARNESS.md`) | 하네스 제공 구현. 주기적 생성·갱신은 TODO |
-| 하네스 생성 실험 | [handoff](https://github.com/Practical-Project-Lab/handoff) `dev` (`handoff export-harnesses`) | GIR 하네스를 만들어 서버에 올림 |
+| pi 플러그인: 하네스 선택·**생성**·적용, 로컬 하네스 저장소 | 이 저장소 `extension/` | 구현 |
+| rag 서버: 에피소드 저장·검색, 하네스 MCP | [rag_db](https://github.com/Practical-Project-Lab/rag_db) `dev` (`api/HARNESS.md`) | `harness.list`·`harness.get`·`/v1/search` 구현. `harness.publish`는 입출력 정의만 있고 미구현(목 서버로 검증) |
+| 하네스 생성 실험 | [handoff](https://github.com/Practical-Project-Lab/handoff) `dev` (`handoff export-harnesses`) | 세션 기록으로 만든 하네스를 서버에 넣는 실험용 |
 
 ```mermaid
 sequenceDiagram
     participant U as 사용자
     participant X as pi-handoff (확장)
-    participant S as rag 서버 /mcp
+    participant L as 로컬 하네스 저장소
+    participant S as rag 서버
     participant M as pi (모델)
     U->>X: 지시
     X->>S: harness.list {project}
-    S-->>X: 전역 + 작업 하네스 요약 (id, 이름, trigger)
-    X->>M: 지시에 맞는 작업 하네스 고르기 (pi 현재 모델, 짧은 호출 1번)
-    X->>S: harness.get {ids}
-    S-->>X: 하네스 (handoff.harness/v1, 규칙·예외 활성 여부 계산됨)
+    X->>L: 로컬 목록
+    X->>X: rag 목록.extend(로컬 목록)
+    X->>M: 지시에 맞는 작업 하네스 고르기 (pi 현재 모델 1번)
+    X->>S: harness.get {ids} (rag 쪽) / 로컬 파일 (로컬 쪽)
+    opt 맞는 하네스가 없음
+        X->>S: POST /v1/search (비슷한 과거 에피소드)
+        X->>M: 하네스 설계 (pi 모델 1번) → 코드가 검증·조립
+    end
     X->>X: 적용 검사 · 환경 (코드): pi 도구 종류, 기록된 명령의 프로그램 command -v, 기록된 경로
-    X->>M: 적용 검사 · 지시 (pi 모델 1번): 이번 지시에 맞지 않는 규칙·단계
-    X-->>U: 불러온 하네스 / 적용 검사 결과 / 수정된 하네스 출력 (기계적)
+    X->>M: 적용 검사 · 지시 (pi 모델 1번): 맞지 않는 규칙·단계, 지시와 충돌하는 규칙
+    X-->>U: 충돌하는 규칙마다 규칙/지시 중 선택
+    X-->>U: 불러온(생성한) 하네스 / 적용 검사 결과 / 수정된 하네스 출력 (기계적)
     U->>X: 진행 확인 (HANDOFF_AUTO_APPROVE면 생략)
+    X->>L: 생성한 하네스 저장, 로컬 하네스 사용 횟수 +1
+    X->>S: 사용 10회째면 harness.publish (한 번)
     X->>X: 수정된 하네스의 절차 → handoff TODO (화면에 진행 상태 표시)
     X->>M: 이번 지시의 시스템 프롬프트 뒤에 수정된 규칙 + TODO 추가
     M->>X: handoff_todo(start / done / skip+이유 / add) — 진행하면서
@@ -35,6 +43,22 @@ sequenceDiagram
 
 전체 처리 흐름(분기, 리마인더, 개발 모드 표시 포함): [docs/PIPELINE.md](docs/PIPELINE.md)
 
+
+## 하네스 목록과 생성
+
+- **목록 (`extension/catalog.ts`):** 지시마다 rag 서버의 `harness.list` 결과에 로컬 저장소의 목록을 이어 붙인다(`list.extend`). 같은 id가 양쪽에 있으면(이미 올린 로컬 하네스) 로컬 것 하나만 남긴다. 고른 하네스는 나온 곳에서 받는다(rag는 `harness.get`, 로컬은 파일). 서버가 목록을 준 뒤 지운 하네스는 `missing`으로 와서 빠진다. 서버에 연결할 수 없으면 로컬 목록만 쓴다.
+- **생성 (`extension/generate.ts`):** 고른 작업 하네스가 없으면 에이전트가 하네스를 만든다.
+  1. rag 서버 `/v1/search`로 지시와 비슷한 과거 에피소드 15개를 찾는다.
+  2. 에피소드마다 기록된 도구 호출을 단계 순서로 바꾼다(`steps.ts`, handoff `abstraction.DEFAULT_STEPS`와 같은 카탈로그. omp·claude-code·codex·pi 도구 이름을 모두 읽는다).
+  3. pi 현재 모델이 같은 종류의 작업인 에피소드를 고르고, 이름·trigger·단계 순서·각 단계에서 하는 일·규칙(사용자 원문 인용, 그 말이 나온 상황)·완료 조건을 낸다.
+  4. 코드가 조립한다. 단계는 카탈로그에 있는 것만 쓴다. 지지도와 핵심 여부(절반 이상)는 고른 에피소드에서 센다. 바인딩은 그 단계에서 가장 많이 쓴 명령·경로 중 다른 체크아웃에서도 쓸 수 있는 것(heredoc, 여러 줄, 프로젝트 밖 절대 경로, `~` 경로 제외. 앞의 `cd … &&`는 뗀다)이다. 규칙은 상황(`condition`)이 있고, 근거 에피소드가 고른 것 중에 있고, 인용이 그 에피소드의 사용자 메시지에 그대로 있을 때만 남긴다. 코드가 뺀 것은 출력에 "생성 때 코드가 뺀 것"으로 나온다.
+  - 비슷한 에피소드가 없으면 지시만으로 순서를 설계하고, 모든 단계가 지지도 `0/0`(핵심 아님)이다.
+  - 생성한 하네스도 적용 검사와 진행 확인을 똑같이 거친다. 진행하면 로컬에 저장하고, "하네스 없이 진행"이나 "시작하지 않음"이면 저장하지 않는다.
+- **로컬 저장소 (`extension/store.ts`):** `~/.pi/agent/pi-handoff/projects/<프로젝트>/harnesses/<id>.json`(`handoff.harness/v1` 그대로)과 `usage.json`(사용 횟수, 올린 시각).
+- **rag 서버에 올리기:** 로컬 하네스를 적용한 지시마다 사용 횟수를 1 올린다. 10회가 되면 `harness.publish`로 한 번 올린다. 서버는 올라온 하네스를 언제든 지울 수 있다. 지운 뒤에는 다시 올리지 않고(지우는 건 서버의 결정) 로컬 사본을 계속 쓴다. 올리다 실패하면 다음 사용 때 다시 시도한다. 입출력 정의는 rag_db `api/HARNESS.md`의 `harness.publish`이고, 서버에는 아직 없어서 목 서버(`tests/mock-rag.ts`)로 검증한다.
+- **규칙과 지시의 충돌:** 적용 검사에서 규칙이 생긴 상황과 같은데 이번 지시가 그 규칙과 반대로 하라고 명시한 규칙은 "충돌"로 따로 잡는다. UI가 있으면 규칙마다 "이번 지시를 따른다 / 규칙을 따른다"를 묻고(창을 닫으면 규칙 유지), UI가 없으면 최신 지시를 따른다. 결정은 출력에 남는다.
+
+테스트(목 rag 서버, 모델 호출 없음): `npm test`
 ## 실행
 
 필요한 것: Node(npm), Python 3, Docker(또는 colima, rag 서버용), 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). 하네스 생성(`build`, `publish`)과 `--scenario gir`에는 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
@@ -72,6 +96,7 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
 | `HANDOFF_SERVER_URL` | 없음 (`run.py`가 프로젝트 서버로 넣음) | 프로젝트 rag 서버 MCP 주소. 없으면 `~/.pi/agent/pi-handoff.json`에서 현재 폴더의 서버를 찾는다 |
+| `HANDOFF_PROJECT` | 없음 (`run.py`가 넣음, 없으면 등록된 폴더의 프로젝트) | 프로젝트 이름. 로컬 하네스 위치 `~/.pi/agent/pi-handoff/projects/<프로젝트>/harnesses/` |
 | `HANDOFF_PROJECT_REPO` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: repo_id로 범위 지정 |
 | `HANDOFF_PROJECT_PATH` | 없음 | 여러 프로젝트가 한 서버를 쓸 때만: 경로로 범위 지정 |
 | `HANDOFF_AUTO_APPROVE` | 없음 | `1`이면 적용 검사를 거친 하네스를 묻지 않고 적용. 없으면 사용자에게 묻고, UI가 없으면(`pi -p`) 작업 하네스가 있을 때 시작하지 않는다 |

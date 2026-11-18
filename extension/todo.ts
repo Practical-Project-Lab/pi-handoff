@@ -6,12 +6,12 @@
  * - one item per procedure step of every task harness (global harnesses have rules only); steps the applicability
  *   check excluded start as skipped, with the reason
  * - pi updates it with the `handoff_todo` tool: start / done / skip (with a reason) / add (a step the harness lacks)
- * - every tool call is also classified into a procedure step (dev.ts classify) and counted on the matching item, so
+ * - every tool call is also classified into a procedure step (steps.ts classify) and counted on the matching item, so
  *   the list shows which steps really ran, whatever the model reports
  */
 
 import type { StepCheck } from "./check.ts";
-import { classify } from "./dev.ts";
+import { classify } from "./steps.ts";
 import { PI_TOOL } from "./harness.ts";
 
 export type Status = "pending" | "in_progress" | "done" | "skipped";

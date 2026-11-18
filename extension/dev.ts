@@ -15,47 +15,6 @@
 import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import type { HarnessTodo } from "./todo.ts";
 
-// pi tool -> handoff tool kind (handoff src/handoff/tools/kinds.py TOOL_KINDS["pi"])
-const KIND: Record<string, string> = {
-	bash: "shell", read: "read", edit: "edit", write: "write", grep: "search", find: "search", ls: "search", handoff_ask: "ask_user",
-};
-
-type Match = (kind: string, command: string, path: string) => boolean;
-const shell = (rx: RegExp): Match => (kind, command) => kind === "shell" && rx.test(command);
-const edits = (rx?: RegExp): Match => (kind, _c, path) => (kind === "edit" || kind === "write") && (!rx || rx.test(path));
-
-// Order = priority: the first matching step wins (same as handoff abstraction.DEFAULT_STEPS).
-const STEPS: [string, Match][] = [
-	["커밋", shell(/\bgit (commit|add .*&& *git commit)/)],
-	["원격 반영", shell(/\bgit push\b|\bgh (repo|pr) /)],
-	["GPU 확인", shell(/\bnvidia-smi\b|\bgpustat\b|\bgvis\b/)],
-	["학습 실행", shell(/CUDA_VISIBLE_DEVICES=|torchrun|accelerate launch|python[^|;&]*\b(train|run_|experiment)/)],
-	["테스트 실행", shell(/\bpytest\b|-m unittest|\bvalidate[_a-z]*\.py/)],
-	["의존성 설치", shell(/\b(pip|uv pip) install\b|\buv add\b|\bconda (install|create)\b/)],
-	["결과 확인", shell(/(output|outputs|results?|logs?)\/|\.log\b|metrics|\.json\b/)],
-	["문서 갱신", edits(/(^|\/)docs\/|\.md$/)],
-	["코드 수정", edits()],
-	["코드 읽기", (kind, command) =>
-		kind === "read" || kind === "search" || kind === "code_intel" ||
-		(kind === "shell" && /^\s*(cd [^;&]+&&\s*)?(cat|sed -n|rg|grep|ls|find|head|wc)\b/.test(command))],
-	["외부 보고", (kind) => kind === "external"],
-	["하위 에이전트 위임", (kind) => kind === "delegate"],
-	["웹 검색", (kind) => kind === "web"],
-];
-
-function field(input: object, key: string): string {
-	const value = Object.entries(input).find(([k]) => k === key)?.[1];
-	return value === undefined || value === null ? "" : String(value);
-}
-
-/** Procedure step a pi tool call belongs to, or undefined (e.g. handoff_ask). */
-export function classify(toolName: string, input: object): string | undefined {
-	const kind = KIND[toolName] ?? (toolName.includes("__") ? "external" : "other");
-	const command = field(input, "command");
-	const path = field(input, "path");
-	return STEPS.find(([, match]) => match(kind, command, path))?.[0];
-}
-
 export class DevView {
 	private stages: string[] = [];
 	private todo: HarnessTodo | undefined;

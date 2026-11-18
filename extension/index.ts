@@ -1,21 +1,26 @@
 /**
- * pi-handoff: for every user instruction, fetch the user's work methods (harnesses) from the rag server and apply them.
+ * pi-handoff: for every user instruction, choose the user's work method (harness) for it and apply it.
  *
- *   instruction ─▶ harness.list (MCP) ─▶ pick task harnesses with pi's current model ─▶ harness.get (MCP)
+ *   instruction ─▶ harness.list (rag server, MCP) .extend( local store's list ) (catalog.ts)
+ *               ─▶ pick task harnesses with pi's current model ─▶ harness.get / local store
+ *               ─▶ none fits: generate one from similar past episodes (generate.ts; rag /v1/search + pi's model)
  *               ─▶ applicability check (check.ts): environment (tools, programs, paths; code) and instruction
- *                  (rules / steps that do not fit this instruction; pi's model) → the modified harness
+ *                  (rules / steps that do not fit, rules the instruction contradicts; pi's model) → the modified harness
  *               ─▶ loaded and modified harness printed; go on automatically (HANDOFF_AUTO_APPROVE) or after the user's ok
+ *               ─▶ a generated harness is saved to the local store; every local harness used counts one use, and at
+ *                  PUBLISH_AFTER uses it is published to the rag server (harness.publish), once
  *               ─▶ the modified procedure becomes the handoff TODO (todo.ts; like omp's todo, but seeded from the harness)
  *               ─▶ rules + TODO appended to pi's system prompt for this prompt; pi updates the TODO with handoff_todo
  *               ─▶ open items: a reminder after 12 tool calls with no TODO update, and before pi stops (at most 2)
  *
- * The server and the harness format (handoff.harness/v1): rag_db api/HARNESS.md.
- * TODO (server side): generate a harness when none fits; answer handoff_ask from past episodes. Until then handoff_ask
- * goes straight to the user.
+ * The server and the harness format (handoff.harness/v1): rag_db api/HARNESS.md; the client side: rag.ts.
+ * TODO: answer handoff_ask from past episodes; until then handoff_ask goes straight to the user.
  *
  * Environment:
  *   HANDOFF_SERVER_URL    the project's rag server MCP endpoint (run.py sets it). Unset: the folder's server recorded
  *                         by run.py in <pi agent dir>/pi-handoff.json, so plain `pi` in a registered folder works
+ *   HANDOFF_PROJECT       the project name (run.py sets it; else the registered folder's). Local harnesses live in
+ *                         <pi agent dir>/pi-handoff/projects/<project>/harnesses/
  *   HANDOFF_PROJECT_REPO  only for a server shared by several projects: scope by repo_id (owner/name)
  *   HANDOFF_PROJECT_PATH  only for a server shared by several projects: scope by project path
  *   HANDOFF_AUTO_APPROVE  "1": apply the modified harness without asking (otherwise the user is asked; with no UI to
@@ -30,76 +35,70 @@ import { join, sep } from "node:path";
 import { StringEnum } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
+import { type Candidate, candidates, fetchHarnesses, type Origin, PUBLISH_AFTER, recordUse } from "./catalog.ts";
 import { type Checked, checkEnvironment, checkInstruction, report } from "./check.ts";
 import { DevView } from "./dev.ts";
+import { generateHarness } from "./generate.ts";
 import { askModel, type Harness, type Summary } from "./harness.ts";
+import { type PastEpisode, type RagClient, ragClient } from "./rag.ts";
+import { LocalStore } from "./store.ts";
 import { HarnessTodo } from "./todo.ts";
 
-const PROTOCOL_VERSION = "2026-07-28";
-const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const env = process.env;
 const agentDir = env.PI_CODING_AGENT_DIR?.replace(/^~(?=\/|$)/, homedir()) ?? join(homedir(), ".pi", "agent");
 const NUDGE_AFTER = 12; // tool calls without a handoff_todo update before reminding mid-run
 const MAX_NUDGES = 2; // per TODO update
 const MAX_STOP_REMINDERS = 2; // per instruction
+const SEARCH_EPISODES = 15; // past episodes the generator looks at
 
 interface Applied {
 	instruction: string;
 	checked: Checked; // the loaded harnesses and what the applicability check changed for this instruction
 	todo: HarnessTodo;
+	origin: Map<Harness, Origin | "new">;
+	generated?: { harness: Harness; notes: string[]; searched: number };
+	rag: RagClient;
+	local: LocalStore;
 }
 
-// ---- the project's rag server -----------------------------------------------------------------------------------------
+// ---- the project and its rag server -----------------------------------------------------------------------------------
 
 interface Server {
 	url: string;
-	project?: string; // from the folder registry
+	project: string;
+	root: string; // the project folder (registered folder, else cwd)
+	how: string;
 }
 
-/** HANDOFF_SERVER_URL, else the registered folder (run.py `register`) that contains cwd, the deepest one. */
-function serverFor(cwd: string): Server | undefined {
-	if (env.HANDOFF_SERVER_URL) return { url: env.HANDOFF_SERVER_URL };
+/** The deepest folder registered by run.py (`register`) that contains cwd. */
+function registered(cwd: string): { url: string; project: string; root: string } | undefined {
 	const file = join(agentDir, "pi-handoff.json");
 	if (!existsSync(file)) return undefined;
 	const data: unknown = JSON.parse(readFileSync(file, "utf8"));
 	const projects = data && typeof data === "object" && "projects" in data && data.projects && typeof data.projects === "object" ? data.projects : {};
-	let best: (Server & { depth: number }) | undefined;
+	let best: { url: string; project: string; root: string } | undefined;
 	for (const [project, entry] of Object.entries(projects)) {
 		if (!entry || typeof entry !== "object" || !("url" in entry) || !("paths" in entry) || !Array.isArray(entry.paths)) continue;
 		for (const path of entry.paths) {
 			if (typeof path !== "string" || (cwd !== path && !cwd.startsWith(path + sep))) continue;
-			if (!best || path.length > best.depth) best = { url: String(entry.url), project, depth: path.length };
+			if (!best || path.length > best.root.length) best = { url: String(entry.url), project, root: path };
 		}
 	}
-	return best && { url: best.url, project: best.project };
+	return best;
 }
 
-// ---- MCP client (stateless JSON-RPC over HTTP, protocol 2026-07-28) ---------------------------------------------------
-
-let rpcId = 0;
-async function callTool<T>(url: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-	const res = await fetch(url, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			jsonrpc: "2.0",
-			id: ++rpcId,
-			method: "tools/call",
-			params: { _meta: { [META_VERSION]: PROTOCOL_VERSION }, name, arguments: args },
-		}),
-		signal,
-	});
-	if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-	const msg: unknown = await res.json();
-	if (!msg || typeof msg !== "object") throw new Error(`${name}: not a JSON-RPC response`);
-	if ("error" in msg) throw new Error(`${name}: ${JSON.stringify(msg.error)}`);
-	const result = "result" in msg && msg.result && typeof msg.result === "object" ? msg.result : undefined;
-	if (!result || !("structuredContent" in result)) throw new Error(`${name}: no structuredContent`);
-	if ("isError" in result && result.isError) throw new Error(`${name}: ${JSON.stringify(result.structuredContent)}`);
-	// shape guaranteed by the server: it answers with the tool's outputSchema (rag_db api/harness.py TOOLS)
-	const content = result.structuredContent as T;
-	return content;
+function serverFor(cwd: string): Server | undefined {
+	const reg = registered(cwd);
+	if (env.HANDOFF_SERVER_URL) {
+		const project = env.HANDOFF_PROJECT ?? reg?.project;
+		return project ? { url: env.HANDOFF_SERVER_URL, project, root: reg?.root ?? cwd, how: "HANDOFF_SERVER_URL" } : undefined;
+	}
+	return reg && { ...reg, how: "등록된 폴더" };
 }
+
+const localStore = (project: string) => new LocalStore(join(agentDir, "pi-handoff", "projects", project, "harnesses"));
+
+// ---- rag server scope ----------------------------------------------------------------------------------------------------
 
 /** Each project has its own rag server, so no scope by default; a shared server needs one. */
 function project(): Record<string, string> {
@@ -211,23 +210,78 @@ export default function piHandoff(pi: ExtensionAPI) {
 	async function prepare(ctx: ExtensionContext, instruction: string, server: Server): Promise<Applied> {
 		let t = Date.now();
 		const ms = () => `${Date.now() - t}ms${((t = Date.now()), "")}`;
-		const { harnesses: summaries } = await callTool<{ harnesses: Summary[] }>(server.url, "harness.list", { project: project() }, ctx.signal);
-		const tasks = summaries.filter((s) => s.scope === "task");
-		dev?.stage(`① harness.list: ${summaries.length}개 (전역 ${summaries.length - tasks.length}, 작업 ${tasks.length}) · ${ms()}`);
+		const rag = ragClient(server.url);
+		const local = localStore(server.project);
+		// 2-4. rag server list .extend( local list )
+		const { list, ragError } = await candidates(rag, local, project(), ctx.signal);
+		if (ragError) print(ctx, [`rag 서버 목록을 받지 못해 로컬 하네스만 씁니다: ${ragError}`], "warning");
+		const count = (o: Origin, scope?: string) => list.filter((c) => c.origin === o && (!scope || c.scope === scope)).length;
+		dev?.stage(`① 목록: rag ${count("rag")}개 (전역 ${count("rag", "global")})${ragError ? " ✗ 오류" : ""} + 로컬 ${count("local")}개 → ${list.length}개 · ${ms()}`);
+		const tasks = list.filter((c) => c.scope === "task");
 		const picked = await selectTasks(ctx, instruction, tasks);
-		const names = picked.ids.map((id) => tasks.find((s) => s.id === id)?.name ?? id);
+		const names = picked.ids.map((id) => `${tasks.find((s) => s.id === id)?.name ?? id} (${tasks.find((s) => s.id === id)?.origin})`);
 		dev?.stage(`② 선택 (${ctx.model?.id ?? "?"}): ${names.join(", ") || "없음"} — ${picked.reason.slice(0, 120)} · ${ms()}`);
-		const ids = [...summaries.filter((s) => s.scope === "global").map((s) => s.id), ...picked.ids];
-		const harnesses = ids.length ? (await callTool<{ harnesses: Harness[] }>(server.url, "harness.get", { ids }, ctx.signal)).harnesses : [];
-		dev?.stage(`③ harness.get: ${harnesses.map((h) => `${h.name} v${h.version} (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`).join(", ") || "없음"} · ${ms()}`);
+		const chosen = [...list.filter((c) => c.scope === "global"), ...picked.ids.flatMap((id) => tasks.find((c) => c.id === id) ?? [])];
+		const got = await fetchHarnesses(chosen, rag, local, ctx.signal);
+		if (got.ragError) print(ctx, [`rag 서버에서 하네스를 받지 못했습니다: ${got.ragError}`], "warning");
+		const origin = new Map<Harness, Origin | "new">(got.harnesses.map((x) => [x.harness, x.origin]));
+		const harnesses = got.harnesses.map((x) => x.harness);
+		dev?.stage(
+			`③ 하네스: ${harnesses.map((h) => `${h.name} v${h.version} [${origin.get(h)}] (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`).join(", ") || "없음"}` +
+				`${got.missing.length ? ` / 서버에서 지워짐: ${got.missing.join(", ")}` : ""} · ${ms()}`,
+		);
+		// none fits: the agent generates one (kept locally once the user proceeds with it)
+		let generated: Applied["generated"];
+		if (!harnesses.some((h) => h.scope === "task")) {
+			let episodes: PastEpisode[] = [];
+			try {
+				episodes = await rag.search(instruction, SEARCH_EPISODES, ctx.signal);
+			} catch (e) {
+				print(ctx, [`과거 에피소드를 검색하지 못해 지시만으로 하네스를 설계합니다: ${(e as Error).message}`], "warning");
+			}
+			try {
+				const g = await generateHarness(ctx, instruction, episodes, { project: server.project, workdir: server.root, now: new Date() });
+				generated = { ...g, searched: episodes.length };
+				harnesses.push(g.harness);
+				origin.set(g.harness, "new");
+				dev?.stage(`②′ 생성 (${ctx.model?.id ?? "?"}): ${g.harness.name} — 검색 ${episodes.length}개 중 근거 ${g.harness.evidence.length}개, 단계 ${g.harness.procedure.map((s) => s.step).join(" → ")}, 규칙 ${g.harness.rules.length}개 (코드가 뺀 것 ${g.notes.length}) · ${ms()}`);
+			} catch (e) {
+				print(ctx, [`하네스를 만들지 못했습니다. 전역 규칙만 적용합니다: ${(e as Error).message}`], "warning");
+				dev?.stage(`②′ 생성 실패: ${(e as Error).message}`);
+			}
+		}
 		const checked = await checkEnvironment(harnesses, ctx.cwd, (names) => missingPrograms(names, ctx.cwd));
 		const programs = [...checked.programs].map(([p, ok]) => `${p}${ok ? " ✓" : " ✗"}`).join(", ") || "없음";
 		const blocked = checked.steps.filter((s) => s.blockers.length).map((s) => `S${s.id} ${s.step.step}`).join(", ") || "없음";
 		dev?.stage(`④ 적용 검사 · 환경: 프로그램 ${programs} / 기록대로 못 하는 단계 ${blocked} · ${ms()}`);
 		await checkInstruction(ctx, instruction, checked);
+		// a rule the instruction explicitly contradicts in the rule's own situation: the user decides
+		for (const r of checked.rules.filter((x) => x.conflict)) {
+			const c = r.conflict!;
+			const RULE = "규칙을 따른다";
+			const choice = ctx.hasUI
+				? await ctx.ui.select(`handoff: 규칙과 이번 지시가 충돌합니다 — R${r.id} ${r.rule.rule} (${c.reason})`, ["이번 지시를 따른다", RULE])
+				: undefined;
+			// UI: the user picks (closing the dialog keeps the rule); no UI: the latest instruction wins
+			c.winner = !ctx.hasUI ? "instruction" : choice && choice !== RULE ? "instruction" : "rule";
+			c.by = !ctx.hasUI ? "UI 없음: 최신 지시 우선" : choice ? "사용자 선택" : "선택 안 함: 규칙 유지";
+			if (c.winner === "instruction") r.exclude = "충돌: 이번 지시를 따름";
+		}
 		const ins = checked.instruction;
-		dev?.stage(`④ 적용 검사 · 지시 (${ctx.model?.id ?? "?"}): ${ins.error ? `실패 ${ins.error.slice(0, 80)}` : `규칙 ${ins.excludedRules}개, 단계 ${ins.excludedSteps}개 제외`} · ${ms()}`);
-		return { instruction, checked, todo: new HarnessTodo(checked.steps) };
+		dev?.stage(`④ 적용 검사 · 지시 (${ctx.model?.id ?? "?"}): ${ins.error ? `실패 ${ins.error.slice(0, 80)}` : `규칙 ${ins.excludedRules}개, 단계 ${ins.excludedSteps}개 제외, 충돌 ${ins.conflicts}개`} · ${ms()}`);
+		return { instruction, checked, todo: new HarnessTodo(checked.steps), origin, generated, rag, local };
+	}
+
+	function label(applied: Applied): (h: Harness) => string {
+		return (h) => {
+			const o = applied.origin.get(h);
+			if (o === "new") return ` · 이번에 생성 (검색한 에피소드 ${applied.generated?.searched ?? 0}개 중 근거 ${h.evidence.length}개)`;
+			if (o === "local") {
+				const u = applied.local.usage(h.id);
+				return ` · 로컬 (사용 ${u.uses}회${u.published ? ", rag에 올림" : ""})`;
+			}
+			return " · rag";
+		};
 	}
 
 	/** Apply the modified harness? HANDOFF_AUTO_APPROVE: yes; otherwise the user decides; no UI to ask: do not start. */
@@ -247,13 +301,13 @@ export default function piHandoff(pi: ExtensionAPI) {
 		ctx.ui.setWidget("handoff-todo", undefined);
 		const server = serverFor(ctx.cwd);
 		if (!server) {
-			ctx.ui.setStatus("handoff", "handoff: 이 폴더에 연결된 rag 서버 없음");
-			print(ctx, ["이 폴더에 연결된 rag 서버가 없어 하네스 없이 진행합니다. 프로젝트 폴더에서 python3 <pi-handoff>/run.py로 한 번 실행하면 연결됩니다."], "warning");
+			ctx.ui.setStatus("handoff", "handoff: 이 폴더의 프로젝트 없음");
+			print(ctx, ["이 폴더의 프로젝트(rag 서버, 로컬 하네스)를 알 수 없어 하네스 없이 진행합니다. 프로젝트 폴더에서 python3 <pi-handoff>/run.py로 한 번 실행하면 연결됩니다."], "warning");
 			return { action: "continue" };
 		}
 		dev = devMode ? new DevView(ctx) : undefined;
 		dev?.start(event.text);
-		dev?.stage(`서버: ${server.url}${server.project ? ` (등록된 폴더 → ${server.project})` : " (HANDOFF_SERVER_URL)"}`);
+		dev?.stage(`프로젝트: ${server.project} · 서버 ${server.url} (${server.how}) · 로컬 ${localStore(server.project).dir}`);
 		ctx.ui.setStatus("handoff", "handoff: 하네스 요청 중…");
 		let applied: Applied;
 		try {
@@ -261,13 +315,16 @@ export default function piHandoff(pi: ExtensionAPI) {
 		} catch (e) {
 			ctx.ui.setStatus("handoff", "handoff: 오류");
 			dev?.stage(`✗ 오류: ${(e as Error).message}`);
-			ctx.ui.notify(`rag 서버에서 하네스를 받지 못했습니다. 하네스 없이 진행합니다: ${(e as Error).message}`, "error");
+			ctx.ui.notify(`하네스를 준비하지 못했습니다. 하네스 없이 진행합니다: ${(e as Error).message}`, "error");
 			return { action: "continue" };
 		}
 		const { checked } = applied;
 		const tasks = checked.harnesses.filter((h) => h.scope === "task");
-		if (checked.harnesses.length) print(ctx, ["handoff 하네스", ...report(checked)]);
-		if (!tasks.length) ctx.ui.notify("이 지시에 맞는 작업 하네스가 없습니다. 전역 규칙만 적용합니다 (하네스 자동 생성은 TODO).", "info");
+		if (checked.harnesses.length) {
+			const notes = applied.generated?.notes.map((n) => `  ${n}`) ?? [];
+			print(ctx, ["handoff 하네스", ...report(checked, label(applied)), ...(notes.length ? ["── 생성 때 코드가 뺀 것", ...notes] : [])]);
+		}
+		if (!tasks.length) ctx.ui.notify("이 지시에 맞는 작업 하네스가 없고 새로 만들지도 못했습니다. 전역 규칙만 적용합니다.", "info");
 		else {
 			const decision = await approval(ctx);
 			const how = autoApprove ? "자동 (HANDOFF_AUTO_APPROVE)" : ctx.hasUI ? "사용자 선택" : "UI 없음";
@@ -283,6 +340,18 @@ export default function piHandoff(pi: ExtensionAPI) {
 			}
 		}
 		current = applied;
+		// local harnesses: a generated one is kept; each use counts, and at PUBLISH_AFTER uses it goes to the rag server
+		if (applied.generated) applied.local.save(applied.generated.harness);
+		for (const h of tasks.filter((x) => applied.origin.get(x) !== "rag")) {
+			const u = await recordUse(applied.local, applied.rag, h.id, new Date(), ctx.signal);
+			const what =
+				u.published ? ` → rag 서버에 올림 (harness.publish: ${u.published.stored ? "저장됨" : "이미 있음"})`
+				: u.publishError ? ` → rag 서버에 올리지 못함, 다음 사용 때 다시: ${u.publishError}`
+				: u.uses < PUBLISH_AFTER ? ` (${PUBLISH_AFTER}회가 되면 rag 서버에 올림)` : "";
+			const line = `로컬 하네스 ${h.name}${applied.origin.get(h) === "new" ? " (새로 저장)" : ""}: 사용 ${u.uses}회${what}`;
+			dev?.stage(`⑤′ ${line}`);
+			if (u.published || u.publishError || applied.origin.get(h) === "new") print(ctx, [line], u.publishError ? "warning" : "info");
+		}
 		dev?.stage(`⑥ TODO: ${applied.todo.items.length}개 (건너뜀 ${applied.todo.items.length - applied.todo.open().length}) → handoff TODO`);
 		dev?.stage(`⑦ 적용: 시스템 프롬프트에 ${render(applied).length.toLocaleString()}자 추가 (/harness show)`);
 		dev?.applied(applied.todo);
@@ -291,7 +360,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 		pi.appendEntry("handoff", {
 			instruction: event.text,
 			server: server.url,
-			harnesses: checked.harnesses.map((h) => ({ id: h.id, name: h.name, version: h.version })),
+			harnesses: checked.harnesses.map((h) => ({ id: h.id, name: h.name, version: h.version, origin: applied.origin.get(h) })),
 			excluded_rules: checked.rules.filter((r) => r.exclude).map((r) => ({ harness: r.harness.id, rule: r.rule.id, reason: r.exclude })),
 			excluded_steps: checked.steps.filter((s) => s.exclude).map((s) => ({ harness: s.harness.id, step: s.step.step, reason: s.exclude })),
 			blocked_steps: checked.steps.filter((s) => s.blockers.length && !s.exclude).map((s) => ({ harness: s.harness.id, step: s.step.step, blockers: s.blockers })),
@@ -414,11 +483,17 @@ export default function piHandoff(pi: ExtensionAPI) {
 				ctx.ui.setStatus("handoff", enabled ? "handoff: 켜짐" : "handoff: 꺼짐");
 			} else if (sub === "list") {
 				const server = serverFor(ctx.cwd);
-				if (!server) return ctx.ui.notify("이 폴더에 연결된 rag 서버가 없습니다.", "warning");
-				const { harnesses } = await callTool<{ harnesses: Summary[] }>(server.url, "harness.list", { project: project() });
-				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
+				if (!server) return ctx.ui.notify("이 폴더의 프로젝트를 알 수 없습니다.", "warning");
+				const local = localStore(server.project);
+				const { list, ragError } = await candidates(ragClient(server.url), local, project());
+				const line = (c: Candidate) => {
+					const u = c.origin === "local" ? local.usage(c.id) : undefined;
+					const where = u ? `로컬 ${u.uses}회${u.published ? ", rag에 올림" : ""}` : "rag";
+					return `${c.scope === "global" ? "[전역]" : "-"} ${c.name} v${c.version} (${c.id} · ${where})`;
+				};
+				ctx.ui.notify([...list.map(line), ...(ragError ? [`rag 서버 오류: ${ragError}`] : [])].join("\n") || "하네스 없음", "info");
 			} else if (sub === "show") {
-				ctx.ui.notify(current ? [...report(current.checked), "── 시스템 프롬프트에 붙인 내용", render(current)].join("\n") : "이번 지시에 적용된 하네스가 없습니다.", "info");
+				ctx.ui.notify(current ? [...report(current.checked, label(current)), "── 시스템 프롬프트에 붙인 내용", render(current)].join("\n") : "이번 지시에 적용된 하네스가 없습니다.", "info");
 			} else if (sub === "approve auto" || sub === "approve ask") {
 				autoApprove = sub === "approve auto";
 				ctx.ui.notify(autoApprove ? "하네스 확인 후 자동으로 진행합니다." : "하네스 확인 후 진행 여부를 묻습니다.", "info");
@@ -435,7 +510,7 @@ export default function piHandoff(pi: ExtensionAPI) {
 					: "이번 지시에 적용된 하네스가 없습니다.";
 				const approve = autoApprove ? "자동 진행" : "확인 후 진행";
 				const server = serverFor(ctx.cwd);
-				const where = server ? `${server.url}${server.project ? ` (등록된 폴더 → ${server.project})` : ""}` : "연결 없음";
+				const where = server ? `${server.project} · ${server.url} (${server.how})` : "연결 없음";
 				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  서버: ${where}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
 				ctx.ui.notify(`알 수 없는 하위 명령: ${sub}`, "warning");

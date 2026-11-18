@@ -32,13 +32,15 @@ export interface RuleCheck {
 	harness: Harness;
 	rule: Rule;
 	exclude?: string;
+	/** same situation as the rule, but the instruction explicitly asks otherwise; the user decides which wins */
+	conflict?: { reason: string; winner?: "rule" | "instruction"; by?: string };
 }
 export interface Checked {
 	harnesses: Harness[];
 	steps: StepCheck[];
 	rules: RuleCheck[]; // active rules only (the server resolves supersession and exceptions)
 	programs: Map<string, boolean>;
-	instruction: { excludedRules: number; excludedSteps: number; error?: string };
+	instruction: { excludedRules: number; excludedSteps: number; conflicts: number; error?: string };
 }
 
 // ---- programs a recorded shell command runs -----------------------------------------------------------------------------
@@ -123,17 +125,18 @@ export async function checkEnvironment(
 		steps,
 		rules,
 		programs: new Map(all.map((p) => [p, !missing.has(p)])),
-		instruction: { excludedRules: 0, excludedSteps: 0 },
+		instruction: { excludedRules: 0, excludedSteps: 0, conflicts: 0 },
 	};
 }
 
 // ---- 2. instruction ---------------------------------------------------------------------------------------------------
 
 const INSTRUCTION_PROMPT = `사용자 지시와, 이 사용자의 과거 작업에서 뽑은 규칙과 절차 단계가 있다. 이번 지시에 그대로 적용하면 안 되는 것만 골라라.
-- 규칙: 규칙이 생긴 상황(적용 조건)과 이번 지시의 상황이 다를 때만 제외한다. 예: "로그가 남은 실험은 다시 돌리지 않는다"는 설정을 바꾼 새 학습에는 해당하지 않는다. 작업 중에 해당 상황이 생길 수 있는 규칙은 제외하지 않는다.
-- 단계: 이번 지시가 하지 말라고 했거나 이번 지시에 명백히 필요 없는 단계만 제외한다. 예: "코드는 고치지 마" → 코드 수정.
-- 확실하지 않으면 제외하지 않는다. 이유는 한 문장.
-JSON만 출력: {"rules": [{"id": "R1", "reason": "..."}], "steps": [{"id": "S1", "reason": "..."}]}`;
+- rules (제외): 규칙이 생긴 상황(적용 조건)과 이번 지시의 상황이 다를 때만 제외한다. 예: "로그가 남은 실험은 다시 돌리지 않는다"는 설정을 바꾼 새 학습에는 해당하지 않는다. 작업 중에 해당 상황이 생길 수 있는 규칙은 제외하지 않는다.
+- conflicts (충돌): 규칙이 생긴 상황과 이번 지시의 상황이 같은데, 이번 지시가 그 규칙과 반대로 하라고 명시한 규칙. 예: 규칙 "GPU 0번은 쓰지 않는다", 지시 "GPU 0번으로 돌려". 제외 대상과 겹치지 않게 한다.
+- steps (제외): 이번 지시가 하지 말라고 했거나 이번 지시에 명백히 필요 없는 단계만. 예: "코드는 고치지 마" → 코드 수정.
+- 확실하지 않으면 고르지 않는다. 이유는 한 문장.
+JSON만 출력: {"rules": [{"id": "R1", "reason": "..."}], "conflicts": [{"id": "R2", "reason": "..."}], "steps": [{"id": "S1", "reason": "..."}]}`;
 
 function picks(value: unknown, prefix: string): Map<number, string> {
 	const out = new Map<number, string>();
@@ -166,6 +169,13 @@ export async function checkInstruction(ctx: ExtensionContext, instruction: strin
 				checked.instruction.excludedRules++;
 			}
 		}
+		for (const [id, reason] of picks(answer.conflicts, "R")) {
+			const r = checked.rules.find((x) => x.id === id);
+			if (r && !r.exclude) {
+				r.conflict = { reason };
+				checked.instruction.conflicts++;
+			}
+		}
 		for (const [id, reason] of picks(answer.steps, "S")) {
 			const s = steps.find((x) => x.id === id);
 			if (s) {
@@ -189,11 +199,11 @@ function example(s: StepCheck): string {
 	return b && how ? ` — ${PI_TOOL[b.kind] ?? b.kind}: ${how.replace(/\s+/g, " ").slice(0, 90)}` : "";
 }
 
-/** The loaded harness, what the check found, and the modified harness that will be applied. */
-export function report(checked: Checked): string[] {
+/** The loaded harness, what the check found, and the modified harness that will be applied. `label`: where it came from. */
+export function report(checked: Checked, label: (h: Harness) => string = () => ""): string[] {
 	const out = ["── 불러온 하네스"];
 	for (const h of checked.harnesses) {
-		out.push(`[${h.scope === "global" ? "전역" : "작업"}] ${h.name} v${h.version}`);
+		out.push(`[${h.scope === "global" ? "전역" : "작업"}] ${h.name} v${h.version}${label(h)}`);
 		for (const s of checked.steps.filter((x) => x.harness === h)) out.push(`  ${stepText(s)}${example(s)}`);
 		for (const r of h.rules) {
 			const c = checked.rules.find((x) => x.rule === r);
@@ -209,9 +219,16 @@ export function report(checked: Checked): string[] {
 		for (const n of s.notes) out.push(`  ${stepText(s)}: ${n} (참고)`);
 	}
 	const ins = checked.instruction;
-	out.push(`  지시: ${ins.error ? `검사 실패 (${ins.error.slice(0, 120)}), 제외 없음` : `규칙 ${ins.excludedRules}개, 단계 ${ins.excludedSteps}개 제외`}`);
+	out.push(
+		`  지시: ${ins.error ? `검사 실패 (${ins.error.slice(0, 120)}), 제외 없음` : `규칙 ${ins.excludedRules}개, 단계 ${ins.excludedSteps}개 제외, 충돌 ${ins.conflicts}개`}`,
+	);
 	for (const r of checked.rules.filter((x) => x.exclude?.startsWith("지시"))) out.push(`  R${r.id} ${ruleText(r.rule)} → 제외: ${r.exclude?.slice(4)}`);
 	for (const s of checked.steps.filter((x) => x.exclude?.startsWith("지시"))) out.push(`  ${stepText(s)} → 제외: ${s.exclude?.slice(4)}`);
+	for (const r of checked.rules.filter((x) => x.conflict)) {
+		const c = r.conflict;
+		const decided = c?.winner ? ` → ${c.winner === "rule" ? "규칙을 따름" : "이번 지시를 따름"} (${c.by})` : "";
+		out.push(`  R${r.id} ${ruleText(r.rule)} ↔ 지시 충돌: ${c?.reason}${decided}`);
+	}
 
 	out.push("── 수정된 하네스 (이번 지시에 적용)");
 	for (const h of checked.harnesses) {
