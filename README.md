@@ -22,7 +22,11 @@ sequenceDiagram
     S-->>X: 하네스 (handoff.harness/v1, 규칙·예외 활성 여부 계산됨)
     X->>X: 핵심 단계가 쓰는 바이너리 확인 (command -v)
     X-->>U: 없으면 "대체하지 않고 진행할까요?"
-    X->>M: 이번 지시의 시스템 프롬프트 뒤에 하네스 추가
+    X->>X: 작업 하네스의 절차 → handoff TODO (화면에 진행 상태 표시)
+    X->>M: 이번 지시의 시스템 프롬프트 뒤에 규칙 + TODO 추가
+    M->>X: handoff_todo(start / done / skip+이유 / add) — 진행하면서
+    X->>X: 도구 호출마다 절차 단계로 분류해 TODO 항목에 기록
+    X->>M: 열린 항목이 남은 채 끝내려 하면 리마인더 (최대 2번)
     M->>X: handoff_ask(질문) — 규칙·핵심 단계를 지킬 수 없을 때
     X-->>U: 질문 (서버의 과거 기록 답변은 TODO)
 ```
@@ -73,12 +77,29 @@ python3 run.py --rebuild --scenario gir --auto-approve -- --mode json -p "지시
 
 pi 안 명령: `/harness status | list | show | dev on | dev off | off | on`
 
+## handoff TODO
+
+omp의 `todo`, Codex의 `update_plan`, Claude Code의 `TodoWrite`처럼 진행 순서를 목록으로 보여 주고 갱신한다(`extension/todo.ts`). 차이는 **목록을 모델이 쓰지 않는다**는 점이다. 고른 작업 하네스의 절차(`procedure`)를 확장이 그대로 목록으로 만든다.
+
+- **만들기:** 작업 하네스의 단계마다 항목 하나. 단계명, 능력, 핵심/가끔, 과거 지지도, 과거 명령 예, 이 환경에 없는 바이너리가 들어간다. 전역 하네스는 규칙만 있어 항목이 없다.
+- **모델에게:** 시스템 프롬프트에 규칙·완료 조건과 함께 id 붙은 목록으로 들어간다. pi는 `handoff_todo`로 갱신한다.
+  - `start`: 시작한 단계
+  - `done`: 끝난 단계
+  - `skip`: 이번 지시에 해당하지 않는 단계. 이유가 필수다
+  - `add`: 목록에 없는데 이번 지시에 필요한 단계
+  - `view`: 현재 목록
+- **기계적 기록:** pi의 도구 호출마다 절차 단계로 분류해(`dev.ts` `classify`, handoff `abstraction.DEFAULT_STEPS`와 같은 규칙) 해당 항목에 횟수를 더한다. 모델이 done이라고 한 단계가 실제로 실행됐는지 볼 수 있다. 어느 항목에도 없는 단계는 "절차 밖"으로 센다.
+- **리마인더:** omp와 같은 방식이다.
+  - 작업 중: `handoff_todo` 갱신 없이 도구 호출이 12번 쌓이고 열린 항목이 있으면, 그 도구 결과 뒤에 갱신하라는 알림을 붙인다. 갱신 한 번당 최대 2번.
+  - 끝내기 전: 마지막 응답(도구 호출 없음)에서 열린 항목이 남아 있으면 follow-up 메시지로 같은 실행을 이어 간다. 지시 하나에 최대 2번. 응답이 질문으로 끝나면(사용자 답을 기다림) 보내지 않는다. `pi -p`에서도 동작한다.
+- **세션 기록:** 실행이 끝날 때마다 항목 상태(`status`, `reason`, `runs`)를 `custom` 항목 `handoff-todo`로 남긴다.
+
 ## 모드
 
 | | 사용자 모드 (기본) | 개발 모드 (`run.py --dev`, `HANDOFF_MODE=dev`, `/harness dev on`) |
 |---|---|---|
-| 하네스 적용 | 같음 | 같음 |
-| 화면 | 상태줄에 적용된 하네스 이름만 | 편집기 위 패널에 단계별 기록과 절차 체크리스트 (UI가 없으면 stderr에 `[handoff-dev]` 줄) |
+| 하네스 적용, handoff TODO | 같음 | 같음 |
+| 화면 | 상태줄에 하네스 이름, 편집기 위에 handoff TODO 목록 | 편집기 위 패널에 단계별 기록, 도구 호출별 단계 분류, TODO(단계별 도구 호출 수 포함), 종료 요약 (UI가 없으면 stderr에 `[handoff-dev]` 줄) |
 
 개발 모드에서 보여 주는 내용은 모두 확장 코드가 기계적으로 만든다. 모델에게 보고를 시키지 않고, 모델의 컨텍스트에도 들어가지 않는다.
 - **지시마다 단계:**
@@ -86,29 +107,38 @@ pi 안 명령: `/harness status | list | show | dev on | dev off | off | on`
   - ② 선택된 하네스와 선택 이유 (선택 자체는 pi 모델 호출 1번)
   - ③ `harness.get`: 버전, 단계 수, 활성 규칙 수
   - ④ 바이너리 확인 결과
-  - ⑤ 시스템 프롬프트에 붙인 글자 수 (`/harness show`로 전문 확인)
-  - ⑥ 실행 불가 핵심 단계에서 진행·중단 여부
-  - 각 단계의 소요 시간
-- **실행 중:** pi의 도구 호출마다 절차 단계로 분류해 하네스 절차를 ✓로 체크하고, 절차에 없는 단계는 따로 센다. 분류 규칙은 handoff가 하네스를 만들 때 쓰는 카탈로그(`abstraction.DEFAULT_STEPS`)와 같다(`extension/dev.ts`).
-- **끝날 때:** 도구 호출 수, 수행하지 않은 핵심 단계, 하네스 밖 단계
+  - ⑤ handoff TODO 항목 수
+  - ⑥ 시스템 프롬프트에 붙인 글자 수 (`/harness show`로 전문 확인)
+  - ⑦ 실행 불가 핵심 단계에서 진행·중단 여부
+  - 각 단계의 소요 시간, 리마인더 발송
+- **실행 중:** 도구 호출과 분류된 단계, `handoff_todo` 갱신
+- **끝날 때:** 도구 호출 수, 끝나지 않은 핵심 단계, 건너뛴 단계와 이유, done인데 그 단계 도구 호출이 없는 항목, 하네스 밖 단계
 
-예 (discordbot, "테스트 돌리고 결과만 알려줘. 코드는 고치지 마", `-p` 모드 stderr):
+예 (`--scenario gir`, "울산 seed 245로 학습 돌리고 결과 보고해", `-p` 모드 stderr, 컨테이너에 conda 없음):
 ```
-[handoff-dev] ① harness.list: 8개 (전역 1, 작업 7) · 15ms
-[handoff-dev] ② 선택 (gpt-6-luna): 동작 검증·모니터링 — 코드를 수정하지 않고 테스트를 실행해 결과를 확인해 달라는 요청입니다. · 3293ms
-[handoff-dev] ③ harness.get: 전역 v1 (단계 0, 규칙 2/2), 동작 검증·모니터링 v1 (단계 2, 규칙 4/4) · 10ms
-[handoff-dev] ④ 환경 확인: 필요한 바이너리 없음 · 0ms
-[handoff-dev] ⑤ 적용: 시스템 프롬프트에 1,450자 추가 (/harness show)
-[handoff-dev] 도구 bash → 테스트 실행
-[handoff-dev] 핵심 단계 미수행: 결과 확인
-[handoff-dev] 하네스 밖 단계: 코드 읽기 ×3, 테스트 실행 ×1
+[handoff-dev] ② 선택 (gpt-6-luna): 실험 실행 — 울산 데이터로 seed 245 학습을 실행해 달라는 요청입니다. · 3218ms
+[handoff-dev] ④ 환경 확인: nvidia-smi ✗, conda ✗, git ✓ · 5ms
+[handoff-dev] ⑤ TODO: 절차 8단계 (핵심 4) → handoff TODO
+[handoff-dev] ⑦ 실행 불가 핵심 단계 확인: 진행 (실험 실행 / 학습 실행: conda 없음)
+[handoff-dev] TODO start 1
+[handoff-dev] 도구 read → 코드 읽기
+[handoff-dev] TODO done 1
+[handoff-dev] TODO skip 2,3
+[handoff-dev] 도구 handoff_ask → (단계 분류 없음)
+[handoff-dev] ⟳ 종료 전 리마인더 1/2: TODO 5개 열림
+[handoff-dev] TODO skip 5,6,7,8
+[handoff-dev] handoff TODO 7/8
+[handoff-dev] ✓ 1. 코드 읽기 (핵심) · 도구 4회
+[handoff-dev] – 3. GPU 확인 ⚠ nvidia-smi 없음 — 관련 코드 변경이 필요 없으며 이 환경에 nvidia-smi가 없어 …
+[handoff-dev] ○ 4. 학습 실행 (핵심) ⚠ conda 없음
+[handoff-dev] 핵심 단계 미완료: 4. 학습 실행
 ```
 
 docker로 직접 띄울 때는 `-e HANDOFF_MODE=dev`를 더한다.
 
 ## 동작 세부
 - **선택:** 지시마다 `harness.list`로 받은 작업 하네스 중 맞는 것을 pi의 현재 모델이 고른다. 기준은 주된 작업 종류 하나이고, 지시가 다른 종류 작업을 별도 단계로 요구할 때만 더 고른다. 전역 하네스는 항상 붙인다.
-- **적용:** 하네스는 그 지시 하나의 시스템 프롬프트 뒤에만 붙고, 세션에는 저장되지 않는다. 세션에는 어떤 하네스(id, 버전)를 썼는지만 `custom` 항목(`handoff`)으로 남는다.
+- **적용:** 규칙·완료 조건과 handoff TODO는 그 지시 하나의 시스템 프롬프트 뒤에만 붙고, 세션에는 저장되지 않는다. 세션에는 어떤 하네스(id, 버전)를 썼는지(`handoff`)와 TODO 상태(`handoff-todo`)만 `custom` 항목으로 남는다.
   - 바인딩의 도구 종류는 pi 도구 이름으로 바꿔 보여 준다(shell→bash, read, edit, write, search→grep).
   - 에피소드 원문은 받지도 보여 주지도 않는다.
 - **환경 확인:** 하네스 단계의 `requires`(tmux, nvidia-smi, conda …)를 `command -v`로 확인한다.

@@ -2,7 +2,10 @@
  * pi-handoff: for every user instruction, fetch the user's work methods (harnesses) from the rag server and apply them.
  *
  *   instruction ─▶ harness.list (MCP) ─▶ pick task harnesses with pi's current model ─▶ harness.get (MCP)
- *               ─▶ check the binaries their core steps need ─▶ harness text appended to pi's system prompt for this prompt
+ *               ─▶ check the binaries their core steps need
+ *               ─▶ the harness procedure becomes the handoff TODO (todo.ts; like omp's todo, but seeded from the harness)
+ *               ─▶ rules + TODO appended to pi's system prompt for this prompt; pi updates the TODO with handoff_todo
+ *               ─▶ open items: a reminder after 12 tool calls with no TODO update, and before pi stops (at most 2)
  *
  * The server and the harness format (handoff.harness/v1): rag_db api/HARNESS.md.
  * TODO (server side): generate a harness when none fits; answer handoff_ask from past episodes. Until then handoff_ask
@@ -17,16 +20,20 @@
  *                         default "user". Switch at runtime with `/harness dev on|off`.
  */
 
-import { complete, type Message } from "@mariozechner/pi-ai";
+import { complete, type Message, StringEnum } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
 import { DevView } from "./dev.ts";
+import { HarnessTodo } from "./todo.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const env = process.env;
 const serverUrl = env.HANDOFF_SERVER_URL ?? "http://localhost:8765/mcp";
 const autoApprove = env.HANDOFF_AUTO_APPROVE === "1";
+const NUDGE_AFTER = 12; // tool calls without a handoff_todo update before reminding mid-run
+const MAX_NUDGES = 2; // per TODO update
+const MAX_STOP_REMINDERS = 2; // per instruction
 
 // ---- handoff.harness/v1 (rag_db api/harness.py HARNESS_SCHEMA) -------------------------------------------------------
 
@@ -76,7 +83,7 @@ interface Applied {
 	instruction: string;
 	harnesses: Harness[];
 	missing: string[]; // binaries required by steps that are not installed here
-	context: string;
+	todo: HarnessTodo;
 }
 
 // ---- MCP client (stateless JSON-RPC over HTTP, protocol 2026-07-28) ---------------------------------------------------
@@ -148,30 +155,6 @@ async function selectTasks(ctx: ExtensionContext, instruction: string, tasks: Su
 
 // ---- rendering a harness for pi ---------------------------------------------------------------------------------------
 
-const PI_TOOL: Record<string, string> = { shell: "bash", read: "read", edit: "edit", write: "write", search: "grep" };
-
-function renderSteps(h: Harness, missing: Set<string>): string[] {
-	const lines = [
-		"### 절차",
-		"과거 이 작업에서 반복된 순서다. 이번 지시에 해당하는 단계만 이 방식대로 수행하고, 해당하지 않는 단계(예: 바꿀 코드가 없는데 코드 수정)는 만들어 내지 않는다. 아래 규칙은 항상 지킨다.",
-	];
-	h.procedure.forEach((s, i) => {
-		const b = s.binding;
-		const how = b?.command ?? b?.path;
-		const tool = b ? (PI_TOOL[b.kind] ?? b.kind) : "";
-		let line = `${i + 1}. [${s.core ? "핵심" : "가끔"} · 과거 ${s.support}] ${s.step}: ${s.capability}`;
-		if (how) line += ` — 예(\`${tool}\`): \`${how.slice(0, 200)}\``;
-		const absent = (s.requires ?? []).filter((r) => missing.has(r));
-		if (absent.length)
-			line += s.core
-				? ` ⚠ 이 환경에 없음: ${absent.join(", ")}. 다른 방식으로 대체하지 말고 handoff_ask로 묻는다`
-				: ` ⚠ 이 환경에 없음: ${absent.join(", ")}. 이 단계는 건너뛰고 다른 방식으로 대체하지 않는다`;
-		lines.push(line);
-	});
-	for (const l of h.loops ?? []) lines.push(`- 반복: ${l.from} → ${l.to}`);
-	return lines;
-}
-
 function renderRules(h: Harness): string[] {
 	const active = h.rules.filter((r) => r.active !== false);
 	if (!active.length) return [];
@@ -188,19 +171,26 @@ function renderRules(h: Harness): string[] {
 	return lines;
 }
 
-function render(harnesses: Harness[], missing: Set<string>): string {
+function render(applied: Applied): string {
 	const lines = ["# 작업 방식 (handoff: 이 사용자의 과거 작업에서 정리한 하네스)"];
-	for (const h of harnesses) {
+	for (const h of applied.harnesses) {
 		if (h.scope === "global") {
 			lines.push("", "## 전역 규칙", ...renderRules(h));
 			continue;
 		}
 		lines.push("", `## ${h.name} (v${h.version})`, `적용 조건: ${h.trigger.slice(0, 200)}`);
-		if (h.procedure.length) lines.push(...renderSteps(h, missing));
+		for (const l of h.loops ?? []) lines.push(`- 절차 반복: ${l.from} → ${l.to}`);
 		lines.push(...renderRules(h));
 		if (h.done_when.length) lines.push("### 완료 조건", ...h.done_when.map((d) => `- ${d}`));
 		for (const c of h.clarifications ?? []) lines.push(`- 보충(${c.question.slice(0, 60)}): ${[...c.steps, ...c.rules].join("; ")}`);
 	}
+	if (applied.todo.items.length)
+		lines.push(
+			"",
+			"# 작업 목록 (handoff TODO)",
+			"이 작업 종류에서 과거에 반복된 절차로 만든 목록이다. 사용자 화면에도 이 목록이 진행 상태와 함께 보인다. 순서대로 진행하며 `handoff_todo`로 상태를 갱신한다: 단계를 시작할 때 start, 끝나면 done, 이번 지시에 해당하지 않으면 skip과 이유(예: 바꿀 코드가 없는데 코드 수정). 목록에 없는 단계가 이번 지시에 필요하면 add로 추가한다. 갱신은 실제 작업 도구 호출과 같은 응답에서 한다. 각 단계는 과거 예의 방식대로 한다.",
+			applied.todo.forModel(),
+		);
 	lines.push(
 		"",
 		"# 규칙과 이번 지시",
@@ -212,6 +202,8 @@ function render(harnesses: Harness[], missing: Set<string>): string {
 	return lines.join("\n");
 }
 
+const reminder = (text: string) => `<system-reminder>\n${text}\n</system-reminder>`;
+
 // ---- extension ----------------------------------------------------------------------------------------------------------
 
 export default function piHandoff(pi: ExtensionAPI) {
@@ -219,6 +211,15 @@ export default function piHandoff(pi: ExtensionAPI) {
 	let enabled = true;
 	let devMode = env.HANDOFF_MODE === "dev";
 	let dev: DevView | undefined; // the instruction being worked on, in developer mode
+	let callsSinceUpdate = 0; // tool calls since the last handoff_todo update
+	let nudges = 0; // mid-run reminders since the last handoff_todo update
+	let stopReminders = 0; // reminders at agent_end for this instruction
+
+	/** The TODO widget; in developer mode the dev panel shows it (with tool-call counts) instead. */
+	function showTodo(ctx: ExtensionContext): void {
+		if (!ctx.hasUI || dev) return;
+		ctx.ui.setWidget("handoff-todo", current?.todo.items.length ? current.todo.forUser(false) : undefined);
+	}
 
 	const confirm = (ctx: ExtensionContext, title: string, message: string) =>
 		ctx.hasUI ? ctx.ui.confirm(title, message) : Promise.resolve(autoApprove);
@@ -247,15 +248,19 @@ export default function piHandoff(pi: ExtensionAPI) {
 		const required = [...new Set(harnesses.flatMap((h) => h.procedure.flatMap((s) => s.requires ?? [])))];
 		const missing = await missingBinaries(required, ctx.cwd);
 		dev?.stage(`④ 환경 확인: ${required.length ? required.map((r) => `${r}${missing.includes(r) ? " ✗" : " ✓"}`).join(", ") : "필요한 바이너리 없음"} · ${ms()}`);
-		const context = render(harnesses, new Set(missing));
-		dev?.stage(`⑤ 적용: 시스템 프롬프트에 ${context.length.toLocaleString()}자 추가 (/harness show)`);
-		dev?.applied(harnesses, missing);
-		return { instruction, harnesses, missing, context };
+		const todo = new HarnessTodo(harnesses, new Set(missing));
+		const applied = { instruction, harnesses, missing, todo };
+		dev?.stage(`⑤ TODO: 절차 ${todo.items.length}단계 (핵심 ${todo.items.filter((i) => i.core).length}) → handoff TODO`);
+		dev?.stage(`⑥ 적용: 시스템 프롬프트에 ${render(applied).length.toLocaleString()}자 추가 (/harness show)`);
+		dev?.applied(todo);
+		return applied;
 	}
 
 	pi.on("input", async (event, ctx) => {
 		if (!enabled || event.source === "extension" || event.text.startsWith("/")) return { action: "continue" };
 		current = undefined;
+		callsSinceUpdate = nudges = stopReminders = 0;
+		ctx.ui.setWidget("handoff-todo", undefined);
 		dev = devMode ? new DevView(ctx) : undefined;
 		dev?.start(event.text);
 		ctx.ui.setStatus("handoff", "handoff: 하네스 요청 중…");
@@ -278,13 +283,14 @@ export default function piHandoff(pi: ExtensionAPI) {
 		);
 		if (blocked.length) {
 			const go = await confirm(ctx, "handoff: 지금 환경에서 실행할 수 없는 핵심 단계", `${blocked.join("\n")}\n\n다른 방식으로 대체하지 않고 그대로 진행할까요?`);
-			dev?.stage(`⑥ 실행 불가 핵심 단계 확인: ${go ? "진행" : "중단"} (${blocked.join("; ")})`);
+			dev?.stage(`⑦ 실행 불가 핵심 단계 확인: ${go ? "진행" : "중단"} (${blocked.join("; ")})`);
 			if (!go) {
 				ctx.ui.notify("시작하지 않았습니다. 환경을 고친 뒤 다시 지시하세요.", "warning");
 				return { action: "handled" };
 			}
 		}
 		current = applied;
+		showTodo(ctx);
 		pi.appendEntry("handoff", {
 			instruction: event.text,
 			server: serverUrl,
@@ -294,18 +300,90 @@ export default function piHandoff(pi: ExtensionAPI) {
 		return { action: "continue" };
 	});
 
+	// rendered on every agent start, so a reminder turn sees the TODO as it is now
 	pi.on("before_agent_start", async (event) => {
 		if (!current) return;
-		return { systemPrompt: `${event.systemPrompt}\n\n${current.context}` };
+		return { systemPrompt: `${event.systemPrompt}\n\n${render(current)}` };
 	});
 
-	// developer mode: every tool call checked against the harness procedure, then a summary
+	// every tool call is classified into a procedure step and counted on the TODO
 	pi.on("tool_call", async (event) => {
-		dev?.toolCall(event.toolName, event.input);
+		if (!current || event.toolName === "handoff_todo") return;
+		callsSinceUpdate++;
+		dev?.toolCall(event.toolName, current.todo.observe(event.toolName, event.input));
+	});
+
+	// mid-run: open items and no TODO update for a while -> a reminder appended to this tool result
+	pi.on("tool_result", async (event) => {
+		if (!current || event.toolName === "handoff_todo" || callsSinceUpdate < NUDGE_AFTER || nudges >= MAX_NUDGES) return;
+		const open = current.todo.open().length;
+		if (!open) return;
+		nudges++;
+		callsSinceUpdate = 0;
+		dev?.stage(`⟳ 작업 중 리마인더 ${nudges}/${MAX_NUDGES}: TODO ${open}개 열림`);
+		const text = reminder(`handoff TODO 항목 ${open}개가 아직 열려 있다. 마지막 handoff_todo 갱신 뒤 끝낸 단계가 있으면 지금 done으로 표시하고, 아니면 계속 진행한다.`);
+		return { content: [...event.content, { type: "text" as const, text }] };
+	});
+
+	// before pi stops: its final turn (no tool calls) leaves TODO items open -> a follow-up reminder, so the same run
+	// continues (also in pi -p) to finish or mark them (like omp's todo completion reminder)
+	pi.on("turn_end", async (event) => {
+		const msg = event.message;
+		if (!current?.todo.items.length || !("role" in msg) || msg.role !== "assistant") return;
+		if (msg.stopReason === "aborted" || msg.stopReason === "error" || msg.content.some((c) => c.type === "toolCall")) return;
+		const open = current.todo.open();
+		if (!open.length || stopReminders >= MAX_STOP_REMINDERS) return;
+		const said = msg.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("").trim();
+		if (/[?？]$/.test(said)) return; // waiting for the user's answer
+		stopReminders++;
+		dev?.stage(`⟳ 종료 전 리마인더 ${stopReminders}/${MAX_STOP_REMINDERS}: TODO ${open.length}개 열림`);
+		pi.sendMessage(
+			{
+				customType: "handoff-todo-reminder",
+				content: reminder(
+					`handoff TODO에 끝나지 않은 항목 ${open.length}개가 있다:\n` +
+						open.map((i) => `${i.id}. ${i.text}`).join("\n") +
+						"\n수행했으면 handoff_todo done, 아직이면 계속 진행하고, 이번 지시에 해당하지 않으면 handoff_todo skip과 이유로 표시한다. 다른 방식으로 대체하지 않는다. 그다음 사용자에게 줄 최종 답변을 다시 쓴다.",
+				),
+				display: false,
+			},
+			{ deliverAs: "followUp" },
+		);
 	});
 
 	pi.on("agent_end", async () => {
 		dev?.finish();
+		if (!current?.todo.items.length) return;
+		pi.appendEntry("handoff-todo", {
+			items: current.todo.items.map(({ id, harness, step, text, core, status, reason, runs }) => ({ id, harness, step, text, core, status, reason, runs })),
+		});
+	});
+
+	pi.registerTool({
+		name: "handoff_todo",
+		label: "Handoff TODO",
+		description:
+			"Update the handoff TODO: the user's past procedure for this kind of task, listed in the system prompt with ids. " +
+			"start = working on it now, done = finished, skip = not part of this instruction (reason required), add = a step this instruction needs that the list lacks, view = current list.",
+		promptSnippet: "Track progress on the handoff TODO (the user's procedure for this task)",
+		promptGuidelines: [
+			"When a handoff TODO is in the system prompt, mark each step with handoff_todo as you go (start, done, or skip with a reason), in the same response as the real tool calls.",
+		],
+		parameters: Type.Object({
+			op: StringEnum(["start", "done", "skip", "add", "view"] as const),
+			ids: Type.Optional(Type.Array(Type.Number(), { description: "Item ids (start / done / skip)" })),
+			text: Type.Optional(Type.String({ description: "New step (add)" })),
+			reason: Type.Optional(Type.String({ description: "Why the step is not part of this instruction (skip)" })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
+			if (!current?.todo.items.length) return text("이번 지시에는 handoff TODO가 없다.");
+			const error = current.todo.update(params.op, params.ids ?? [], params.text, params.reason);
+			if (!error) callsSinceUpdate = nudges = 0;
+			showTodo(ctx);
+			dev?.todoUpdate(`TODO ${params.op} ${(params.ids ?? []).join(",")}${params.text ? ` "${params.text}"` : ""}${error ? ` ✗ ${error}` : ""}`);
+			return text(`${error ? `오류: ${error}\n` : ""}${current.todo.forModel()}`);
+		},
 	});
 
 	pi.registerTool({
@@ -333,12 +411,13 @@ export default function piHandoff(pi: ExtensionAPI) {
 			if (sub === "off" || sub === "on") {
 				enabled = sub === "on";
 				current = undefined;
+				ctx.ui.setWidget("handoff-todo", undefined);
 				ctx.ui.setStatus("handoff", enabled ? "handoff: 켜짐" : "handoff: 꺼짐");
 			} else if (sub === "list") {
 				const { harnesses } = await callTool<{ harnesses: Summary[] }>("harness.list", { project: project() });
 				ctx.ui.notify(harnesses.map((h) => `${h.scope === "global" ? "[전역]" : "-"} ${h.name} v${h.version} (${h.id})`).join("\n") || "하네스 없음", "info");
 			} else if (sub === "show") {
-				ctx.ui.notify(current?.context ?? "이번 지시에 적용된 하네스가 없습니다.", "info");
+				ctx.ui.notify(current ? render(current) : "이번 지시에 적용된 하네스가 없습니다.", "info");
 			} else if (sub === "dev on" || sub === "dev off") {
 				devMode = sub === "dev on";
 				if (!devMode) ctx.ui.setWidget("handoff-dev", undefined);
@@ -346,7 +425,8 @@ export default function piHandoff(pi: ExtensionAPI) {
 			} else if (sub === "status") {
 				const msg = current
 					? `적용 중: ${current.harnesses.map((h) => `${h.name} v${h.version}`).join(", ")}` +
-						(current.missing.length ? `\n이 환경에 없는 바이너리: ${current.missing.join(", ")}` : "")
+						(current.missing.length ? `\n이 환경에 없는 바이너리: ${current.missing.join(", ")}` : "") +
+						(current.todo.items.length ? `\n${current.todo.forUser(devMode).join("\n")}` : "")
 					: "이번 지시에 적용된 하네스가 없습니다.";
 				ctx.ui.notify(`${msg}\n모드: ${devMode ? "개발" : "사용자"}  서버: ${serverUrl}  범위: ${JSON.stringify(project())}`, "info");
 			} else {
