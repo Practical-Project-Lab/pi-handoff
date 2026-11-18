@@ -104,6 +104,16 @@ export function classifyCall(toolName: string, input: object, agent = "pi"): Cla
 	return step ? { step, kind, command, path: kind === "web" ? "" : path } : undefined;
 }
 
+/** The step sequence of recorded calls (consecutive calls of the same step collapsed). */
+export function stepSequence(agent: string, calls: { tool: string; input: object }[]): string[] {
+	const out: string[] = [];
+	for (const c of calls) {
+		const s = classifyCall(c.tool, c.input, agent)?.step;
+		if (s && out[out.length - 1] !== s) out.push(s);
+	}
+	return out;
+}
+
 export function classify(toolName: string, input: object): string | undefined {
 	return classifyCall(toolName, input)?.step;
 }

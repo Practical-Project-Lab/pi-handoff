@@ -2,10 +2,12 @@
  * The project's rag server, from the agent's side.
  *
  *   MCP POST /mcp (stateless JSON-RPC, protocol 2026-07-28; rag_db api/HARNESS.md)
- *     harness.list     {project?}              -> {harnesses: Summary[]}                       (rag_db: implemented)
- *     harness.get      {ids}                   -> {harnesses: Harness[], missing: string[]}    (rag_db: implemented)
- *     harness.publish  {harness, uses}         -> PublishResult                                (rag_db: defined only)
- *   REST POST /v1/search                        -> past episodes for harness generation          (rag_db: implemented)
+ *     harness.list        {project?}              -> {harnesses: Summary[]}                    (rag_db: implemented)
+ *     harness.get         {ids}                   -> {harnesses: Harness[], missing: string[]} (rag_db: implemented)
+ *     harness.publish     {harness, uses}         -> PublishResult                             (rag_db: defined only)
+ *     harness.record_run  {run}                   -> {id}                                      (rag_db: defined only)
+ *     harness.runs        {harness_id, limit?}    -> {runs: RunRecord[]}                       (rag_db: defined only)
+ *   REST POST /v1/search, GET /v1/episodes/{id}  -> past episodes                               (rag_db: implemented)
  *
  * The server may delete any harness at any time: a listed id can come back in `missing`, and the agent never relies
  * on a harness staying there (its own harnesses stay in the local store, store.ts).
@@ -24,7 +26,7 @@ export interface PublishResult {
 	reason?: "exists";
 }
 
-/** A past episode as the generator sees it: the user's instruction and the recorded tool calls. */
+/** A past episode: the user's instruction and the recorded tool calls. */
 export interface PastEpisode {
 	id: string; // <session>#<n>
 	agent: string; // omp / claude-code / codex / pi: whose tool names the calls use
@@ -33,12 +35,35 @@ export interface PastEpisode {
 	calls: { tool: string; input: object }[];
 }
 
+/** One run of a harness: the instruction and what each step actually did (the harness's details). */
+export interface RunStep {
+	title: string;
+	kind?: string;
+	status: string; // pending / in_progress / done / skipped
+	detail?: string; // what the agent says it did in this step
+	reason?: string; // why it was skipped
+	calls: string[]; // the commands / files of the tool calls classified into this step
+}
+export interface RunRecord {
+	harness_id: string;
+	harness_version: number;
+	category: string;
+	instruction: string;
+	at: string;
+	project: { path?: string | null };
+	modified: boolean; // step titles or rules changed during the run
+	steps: RunStep[];
+}
+
 export interface RagClient {
 	url: string;
 	list(project: Record<string, string>, signal?: AbortSignal): Promise<Summary[]>;
 	get(ids: string[], signal?: AbortSignal): Promise<{ harnesses: Harness[]; missing: string[] }>;
 	publish(harness: Harness, uses: number, signal?: AbortSignal): Promise<PublishResult>;
+	recordRun(run: RunRecord, signal?: AbortSignal): Promise<{ id: string }>;
+	runs(harnessId: string, limit: number, signal?: AbortSignal): Promise<RunRecord[]>;
 	search(query: string, limit: number, signal?: AbortSignal): Promise<PastEpisode[]>;
+	episode(id: string, signal?: AbortSignal): Promise<PastEpisode | undefined>;
 }
 
 const obj = (v: unknown): Record<string, unknown> =>
@@ -99,6 +124,13 @@ export function ragClient(url: string): RagClient {
 			const out = await callTool(url, "harness.publish", { harness, uses }, signal);
 			return { id: String(out.id), version: Number(out.version), stored: out.stored === true, reason: out.reason === "exists" ? "exists" : undefined };
 		},
+		async recordRun(run, signal) {
+			return { id: String((await callTool(url, "harness.record_run", { run }, signal)).id) };
+		},
+		async runs(harnessId, limit, signal) {
+			const out = await callTool(url, "harness.runs", { harness_id: harnessId, limit }, signal);
+			return (out.runs as RunRecord[] | undefined) ?? [];
+		},
 		async search(query, limit, signal) {
 			const res = await fetch(`${base}/v1/search`, {
 				method: "POST",
@@ -109,6 +141,12 @@ export function ragClient(url: string): RagClient {
 			if (!res.ok) throw new Error(`${base}/v1/search: HTTP ${res.status}`);
 			const results = obj(await res.json()).results;
 			return (Array.isArray(results) ? results : []).flatMap((r) => episodeOf(obj(r).episode) ?? []);
+		},
+		async episode(id, signal) {
+			const res = await fetch(`${base}/v1/episodes/${encodeURIComponent(id)}?detail=L1,L3&l3_limit=60`, { signal });
+			if (res.status === 404) return undefined;
+			if (!res.ok) throw new Error(`${base}/v1/episodes/${id}: HTTP ${res.status}`);
+			return episodeOf(await res.json());
 		},
 	};
 }

@@ -1,11 +1,13 @@
 /**
- * Mock rag server for tests: the harness MCP (harness.list / harness.get as rag_db implements them, harness.publish as
- * rag_db api/HARNESS.md defines it) and POST /v1/search. In memory; `remove` deletes a harness like the server may do.
+ * Mock rag server for tests: the harness MCP (harness.list / harness.get as rag_db implements them; harness.publish,
+ * harness.record_run, harness.runs as rag_db api/HARNESS.md defines them), POST /v1/search and GET /v1/episodes/{id}.
+ * In memory; `remove` deletes a harness like the server may do.
  */
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Harness } from "../extension/harness.ts";
+import type { RunRecord } from "../extension/rag.ts";
 
 const REQUIRED = ["format", "id", "name", "scope", "project", "version", "status", "trigger", "procedure", "rules", "done_when", "evidence"];
 
@@ -13,7 +15,8 @@ export interface MockRag {
 	url: string; // the MCP endpoint
 	harnesses: Map<string, Harness>;
 	publishes: { harness: Harness; uses: number }[];
-	episodes: unknown[]; // /v1/search results' `episode` objects
+	episodes: unknown[]; // /v1/search results' and /v1/episodes/{id}'s `episode` objects
+	runs: RunRecord[];
 	down: boolean; // every request answers HTTP 503
 	remove(id: string): void;
 	close(): Promise<void>;
@@ -25,6 +28,7 @@ export async function startMockRag(initial: Harness[] = []): Promise<MockRag> {
 		harnesses: new Map(initial.map((h) => [h.id, h])),
 		publishes: [] as { harness: Harness; uses: number }[],
 		episodes: [] as unknown[],
+		runs: [] as RunRecord[],
 		down: false,
 		remove: (id: string) => void mock.harnesses.delete(id),
 		close: () => new Promise<void>((done) => server.close(() => done())),
@@ -34,8 +38,18 @@ export async function startMockRag(initial: Harness[] = []): Promise<MockRag> {
 			return {
 				harnesses: [...mock.harnesses.values()]
 					.sort((a, b) => (a.scope === b.scope ? 0 : a.scope === "global" ? -1 : 1))
-					.map((h) => ({ id: h.id, name: h.name, scope: h.scope, project: h.project, version: h.version, trigger: h.trigger })),
+					.map((h) => ({ id: h.id, name: h.name, category: h.category, scope: h.scope, project: h.project, version: h.version, trigger: h.trigger })),
 			};
+		if (name === "harness.record_run") {
+			const run = args.run as RunRecord | undefined;
+			if (!run?.harness_id || !Array.isArray(run.steps) || !run.instruction) throw Object.assign(new Error("run{harness_id, instruction, steps} required"), { invalid: true });
+			mock.runs.push(run);
+			return { id: `run-${mock.runs.length}` };
+		}
+		if (name === "harness.runs") {
+			const limit = typeof args.limit === "number" ? args.limit : 10;
+			return { runs: mock.runs.filter((r) => r.harness_id === args.harness_id).slice(-limit).reverse() };
+		}
 		if (name === "harness.get") {
 			const ids = args.ids as string[];
 			return { harnesses: ids.flatMap((id) => mock.harnesses.get(id) ?? []), missing: ids.filter((id) => !mock.harnesses.has(id)) };
@@ -69,6 +83,11 @@ export async function startMockRag(initial: Harness[] = []): Promise<MockRag> {
 			if (mock.down) return send(503, { error: { code: "INDEX_UNAVAILABLE", message: "down", retryable: true } });
 			const msg = JSON.parse(body || "{}");
 			if (req.url === "/v1/search") return send(200, { results: mock.episodes.map((episode, i) => ({ rank: i + 1, episode })) });
+			const ep = req.url?.match(/^\/v1\/episodes\/([^?]+)/);
+			if (ep) {
+				const found = mock.episodes.find((e) => (e as { episode_id?: string }).episode_id === decodeURIComponent(ep[1]));
+				return found ? send(200, found) : send(404, { error: { code: "NOT_FOUND", message: "no episode", retryable: false } });
+			}
 			if (req.url !== "/mcp" || msg.method !== "tools/call") return send(404, {});
 			try {
 				const out = tool(msg.params.name, msg.params.arguments ?? {});

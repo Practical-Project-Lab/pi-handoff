@@ -10,11 +10,17 @@ export interface Binding {
 	recorded_tool?: string;
 	share?: string;
 }
+/**
+ * A procedure step. `step` is its title: kept across runs; what was actually done in a run is that run's detail
+ * (rag.ts RunRecord). `kind` = the catalog step (steps.ts) the title is an instance of, for mechanical evidence; harnesses
+ * built by handoff have catalog names as titles and no `kind`.
+ */
 export interface Step {
 	step: string;
 	capability: string;
 	core: boolean;
 	support: string;
+	kind?: string;
 	binding?: Binding;
 	requires?: string[];
 }
@@ -33,6 +39,8 @@ export interface Harness {
 	format: "handoff.harness/v1";
 	id: string;
 	name: string;
+	/** task type; several harnesses share one. Harnesses without it are their own category (their name). */
+	category?: string;
 	scope: "task" | "global";
 	project: { repo_id?: string | null; path?: string | null };
 	version: number;
@@ -51,16 +59,27 @@ export interface Harness {
 export interface Summary {
 	id: string;
 	name: string;
+	category?: string;
 	scope: "task" | "global";
 	version: number;
 	trigger: string;
 }
 
+export const categoryOf = (h: { category?: string; name: string }): string => h.category || h.name;
+
+/** What identifies a harness: its step titles in order and its rules. Details (what each run did) are not part of it. */
+export function structureKey(steps: { step: string }[], rules: { kind: string; rule: string }[]): string {
+	return JSON.stringify([steps.map((s) => s.step.trim()), rules.map((r) => `${r.kind}:${r.rule.trim()}`).sort()]);
+}
+
 // pi tool names for the harness-neutral binding kinds
 export const PI_TOOL: Record<string, string> = { shell: "bash", read: "read", edit: "edit", write: "write", search: "grep", ask_user: "handoff_ask" };
 
+/** What a model call needs from the extension context (a snapshot works after the run ended). */
+export type ModelContext = Pick<ExtensionContext, "model" | "modelRegistry" | "signal">;
+
 /** One call to pi's current model; returns the JSON object in its answer. */
-export async function askModel(ctx: ExtensionContext, systemPrompt: string, text: string): Promise<Record<string, unknown>> {
+export async function askModel(ctx: ModelContext, systemPrompt: string, text: string): Promise<Record<string, unknown>> {
 	if (!ctx.model) throw new Error("pi에 선택된 모델이 없습니다");
 	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
 	if (!auth.ok || !auth.apiKey) throw new Error(auth.ok ? `${ctx.model.provider} API 키가 없습니다` : auth.error);

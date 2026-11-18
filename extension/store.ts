@@ -39,7 +39,7 @@ export class LocalStore {
 			.sort()
 			.flatMap((f) => {
 				const h = this.get(f.slice(0, -5));
-				return h ? [{ id: h.id, name: h.name, scope: h.scope, version: h.version, trigger: h.trigger }] : [];
+				return h ? [{ id: h.id, name: h.name, category: h.category, scope: h.scope, version: h.version, trigger: h.trigger }] : [];
 			});
 	}
 

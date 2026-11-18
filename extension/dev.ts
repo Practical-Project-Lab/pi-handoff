@@ -21,7 +21,12 @@ export class DevView {
 	private calls = 0;
 	private summary: string[] = [];
 
-	constructor(private ctx: ExtensionContext) {}
+	/** The UI as it was when the instruction came in (undefined: no UI); the ctx itself goes stale when pi -p ends. */
+	private readonly ui: ExtensionContext["ui"] | undefined;
+
+	constructor(ctx: ExtensionContext) {
+		this.ui = ctx.hasUI ? ctx.ui : undefined;
+	}
 
 	start(instruction: string): void {
 		this.stages = [`지시: ${instruction.replace(/\s+/g, " ").slice(0, 80)}`];
@@ -53,12 +58,13 @@ export class DevView {
 
 	finish(): void {
 		const items = this.todo?.items ?? [];
-		const list = (xs: typeof items) => xs.map((i) => `${i.id}. ${i.harness ? i.step : i.text}`).join(", ") || "없음";
+		const list = (xs: typeof items) => xs.map((i) => `${i.id}. ${i.step.step}`).join(", ") || "없음";
 		this.summary = [
 			`종료: 도구 호출 ${this.calls}회`,
 			`핵심 단계 미완료: ${list(items.filter((i) => i.core && (i.status === "pending" || i.status === "in_progress")))}`,
-			`건너뜀: ${items.filter((i) => i.status === "skipped").map((i) => `${i.id}. ${i.step || i.text} (${i.reason})`).join(", ") || "없음"}`,
-			`done인데 그 단계 도구 호출 없음: ${list(items.filter((i) => i.harness && i.status === "done" && !i.runs))}`,
+			`건너뜀: ${items.filter((i) => i.status === "skipped").map((i) => `${i.id}. ${i.step.step} (${i.reason})`).join(", ") || "없음"}`,
+			`done인데 그 단계 도구 호출 없음: ${list(items.filter((i) => i.status === "done" && !i.runs))}`,
+			`디테일 없이 done: ${list(items.filter((i) => i.status === "done" && !i.detail))}`,
 			`하네스 밖 단계: ${[...(this.todo?.outside ?? [])].map(([s, n]) => `${s} ×${n}`).join(", ") || "없음"}`,
 		];
 		this.show(this.summary);
@@ -71,7 +77,7 @@ export class DevView {
 
 	/** UI: the whole panel as a widget. No UI: just the new lines, on stderr. */
 	private show(delta: string[]): void {
-		if (this.ctx.hasUI) this.ctx.ui.setWidget("handoff-dev", this.lines());
+		if (this.ui) this.ui.setWidget("handoff-dev", this.lines());
 		else console.error(delta.map((l) => `[handoff-dev] ${l.trim()}`).join("\n"));
 	}
 }
