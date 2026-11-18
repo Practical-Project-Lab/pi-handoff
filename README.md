@@ -31,6 +31,8 @@ sequenceDiagram
     X-->>U: 질문 (서버의 과거 기록 답변은 TODO)
 ```
 
+전체 처리 흐름(분기, 리마인더, 개발 모드 표시 포함): [docs/PIPELINE.md](docs/PIPELINE.md)
+
 ## 실행
 
 필요한 것: Docker(또는 colima), Python 3, 옆 디렉터리에 `rag_db` `dev` 브랜치 클론(`RAG_DB_SRC`로 변경 가능). 하네스 생성(`build`, `publish`)과 `--scenario gir`에는 `handoff` 클론(`HANDOFF_SRC`)과 `uv`가 더 필요하다.
