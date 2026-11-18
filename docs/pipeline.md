@@ -1,8 +1,6 @@
-# pi-handoff 작동 파이프라인
+# 처리 흐름
 
-기준: `dev` 브랜치 `extension/index.ts`, `catalog.ts`, `author.ts`, `lifecycle.ts`, `check.ts`, `todo.ts`, `dev.ts` (2026-11-18)
-
-지시 하나가 처리되는 흐름이다.
+지시 하나가 처리되는 흐름이다. 각 기능의 설명은 [features.md](features.md).
 
 ```mermaid
 flowchart TD
@@ -11,13 +9,13 @@ flowchart TD
     G -- 예 --> L
 
     subgraph PREP["준비: input 이벤트"]
-        L["① 목록 (catalog.ts)<br/>rag 서버 harness.list<br/>.extend(로컬 저장소 목록)<br/>같은 id는 로컬 하나만"] --> SEL["② pi 현재 모델로 작업 하네스 선택<br/>카테고리로 묶인 목록 · complete 1회"]
+        L["① 목록<br/>rag 서버 harness.list<br/>.extend(로컬 저장소 목록)<br/>같은 id는 로컬 하나만"] --> SEL["② pi 현재 모델로 작업 하네스 선택<br/>카테고리로 묶인 목록 · complete 1회"]
         SEL --> GET["③ 하네스 받기<br/>rag 쪽: harness.get (지워진 id는 missing)<br/>로컬 쪽: 파일"]
         GET --> HAS{"작업 하네스 있음?"}
         HAS -- 아니오 --> AW["②′ 작성 대기<br/>기존 하네스 최대 20개를 참고로 받아 둠"]
         HAS -- 예 --> ENV
         AW --> ENV
-        subgraph CHECK["④ 적용 검사 (check.ts)"]
+        subgraph CHECK["④ 적용 검사"]
             ENV["환경 (코드)<br/>단계별: pi 도구 종류,<br/>기록된 명령의 프로그램 + requires → command -v,<br/>기록된 경로 존재"] --> ENVR{"도구·프로그램 없음?"}
             ENVR -- "가끔 단계" --> EX1["제외 (환경)"]
             ENVR -- "핵심 단계" --> FLAG["남김 ⚠<br/>대체 금지, handoff_ask"]
@@ -48,7 +46,7 @@ flowchart TD
     subgraph LOOP["pi 에이전트 루프"]
         LLM["pi 모델 응답"] --> TC{"도구 호출?"}
         TC -- "작성 대기 중 다른 도구" --> BLOCK["tool_call에서 막음<br/>먼저 handoff_harness"] --> LLM
-        TC -- "handoff_harness create" --> AUTH["author.ts: 카테고리(기존/새) 확인,<br/>단계 제목·kind·규칙(condition 필수)<br/>→ 출력, 진행 확인 → TODO"] --> LLM
+        TC -- "handoff_harness create" --> AUTH["카테고리(기존/새) 확인,<br/>단계 제목·kind·규칙(condition 필수)<br/>→ 출력, 진행 확인 → TODO"] --> LLM
         TC -- "handoff_harness revise" --> REV["단계 제목·규칙·이름 바꿈<br/>(TODO 진행 상태는 같은 제목끼리 유지)"] --> LLM
         TC -- "작업 도구<br/>bash, read, edit ..." --> OBS["tool_call: classify<br/>단계 종류 → 해당 TODO 항목 runs++, 명령·파일 기록<br/>없으면 '절차 밖'"]
         OBS --> RES["tool_result"]
@@ -62,7 +60,7 @@ flowchart TD
         TE -- 예 --> FU["follow-up 리마인더<br/>같은 실행 계속"] --> LLM
     end
 
-    TE -- 아니오 --> END["⑧ agent_end (lifecycle.ts)<br/>하네스마다 디테일 → harness.record_run"]
+    TE -- 아니오 --> END["⑧ agent_end<br/>하네스마다 디테일 → harness.record_run"]
     END --> MOD{"단계 제목·규칙·이름이<br/>작업 중 바뀜?<br/>(skip은 디테일)"}
     MOD -- 아니오 --> KEEP["분류 유지<br/>pi가 작성한 하네스는 그 카테고리로 로컬 저장"]
     MOD -- 예 --> RECL["재분류 (pi 모델 1회)<br/>같은 카테고리 하네스의 에피소드(/v1/episodes)·디테일(harness.runs) 참고"]
@@ -85,9 +83,14 @@ flowchart TD
 
 ## 참고
 
-- **번호:** ①~⑧은 개발 모드 패널에 찍히는 단계 번호와 같다.
-- **모델 호출:** 확장이 직접 모델을 부르는 곳은 ② 하네스 선택, ④ 적용 검사의 지시 판정, ⑧ 재분류(작업 중 하네스가 바뀌었을 때만)다. 하네스 작성은 pi 자신이 작업 첫 도구 호출로 한다. 목록 합치기, 작성 결과 확인, 환경 검사, 출력, 도구 차단, 디테일 기록, 사용 횟수와 올리기, TODO, 단계 분류, 리마인더 조건, 개발 모드 패널은 모두 코드가 처리한다.
-- **하네스와 디테일:** 하네스는 이름·단계 제목의 순서·규칙이다. 각 단계에서 이번에 한 일(detail, 명령·파일)은 실행마다 rag 서버의 디테일로만 남는다. 적용 검사로 이번 지시에서 뺀 단계·규칙과 작업 중 skip은 하네스를 바꾸지 않는다.
+- **번호:** ①~⑧은 개발 모드 패널의 단계 번호다.
+- **모델 호출:** 확장이 모델을 부르는 곳은 ② 하네스 선택, ④ 적용 검사의 지시 판정, ⑧ 재분류(작업 중 하네스가 바뀌었을 때만)다. 하네스 작성은 pi가 첫 도구 호출로 한다. 나머지(목록 합치기, 작성 결과 확인, 환경 검사, 출력, 도구 차단, 디테일 기록, 사용 횟수와 업로드, TODO, 단계 분류, 리마인더, 개발 모드 패널)는 코드가 처리한다.
 - **시스템 프롬프트:** 지시를 처리하는 첫 실행을 시작할 때 만든다. 리마인더로 이어지는 턴은 같은 실행 안이라 새로 만들지 않고, 그때의 목록은 리마인더 메시지와 `handoff_todo`·`handoff_harness` 결과로 전달된다.
-- **단계 분류:** handoff 하네스 생성기의 `abstraction.DEFAULT_STEPS`와 같은 규칙을 쓴다(`steps.ts`). 단계 제목이 자유로워도 `kind`로 분류 결과와 이어진다.
-- **아직 없는 것:** `handoff_ask`에 서버가 과거 기록으로 먼저 답하기, rag 서버의 `harness.publish`·`harness.record_run`·`harness.runs`와 요약 `category` 구현(입출력 정의와 목 서버 테스트만 있음).
+
+| 단계 | 코드 |
+|---|---|
+| ①~④ | `extension/pipeline/prepare.ts` (`select.ts`, `check.ts`) |
+| ⑤~⑦ | `extension/hooks/instruction.ts`, `extension/run/prompt.ts` |
+| 작성·revise | `extension/tools/harness.ts`, `extension/harness/author.ts` |
+| 작업 중 | `extension/hooks/progress.ts`, `extension/run/todo.ts`, `extension/tools/todo.ts` |
+| ⑧ | `extension/hooks/end.ts`, `extension/pipeline/finalize.ts`, `extension/storage/catalog.ts` |

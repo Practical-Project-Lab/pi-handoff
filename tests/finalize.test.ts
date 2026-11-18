@@ -3,14 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { authorHarness } from "../extension/author.ts";
-import { candidates, PUBLISH_AFTER } from "../extension/catalog.ts";
-import type { Harness } from "../extension/harness.ts";
-import { type Decision, finalize, isModified, type Used } from "../extension/lifecycle.ts";
-import { ragClient } from "../extension/rag.ts";
-import { LocalStore } from "../extension/store.ts";
-import { HarnessTodo } from "../extension/todo.ts";
-import { harness, type MockRag, startMockRag } from "./mock-rag.ts";
+import type { Harness } from "../extension/harness/format.ts";
+import { type Decision, finalize, isModified, type Used } from "../extension/pipeline/finalize.ts";
+import { HarnessTodo } from "../extension/run/todo.ts";
+import { candidates, PUBLISH_AFTER } from "../extension/storage/catalog.ts";
+import { LocalStore } from "../extension/storage/local.ts";
+import { ragClient } from "../extension/storage/rag.ts";
+import { harness, type MockRag, startMockRag } from "./support/mock-rag.ts";
 
 const now = new Date("2026-11-18T00:00:00Z");
 const W = "/work/p";
@@ -44,28 +43,6 @@ const dl = (over: Partial<Harness> = {}) =>
 		evidence: ["s#1"],
 		...over,
 	});
-
-// ---- authoring (handoff_harness create) -----------------------------------------------------------------------------------
-
-test("create: an existing category or an explicitly new one; titles kept, unknown step kinds dropped, rules need a situation", () => {
-	const categories = ["딥러닝 실험"];
-	const base = { name: "논문 그림 그리기", trigger: "실험 결과로 그림을 그리는 지시", steps: [{ title: "결과 파일 확인", kind: "결과 확인" }, { title: "그림 그리기", kind: "그리기" }] };
-	assert.match((authorHarness({ ...base, category: "그림" }, { project: "p", workdir: W, now, categories }) as { error: string }).error, /없는 카테고리/);
-	assert.match((authorHarness({ ...base, category: "딥러닝 실험", new_category: true }, { project: "p", workdir: W, now, categories }) as { error: string }).error, /이미 있는/);
-	const made = authorHarness(
-		{ ...base, category: "그림", new_category: true, rules: [{ kind: "requirement", rule: "그림은 tmp/에 둔다", condition: "그림을 저장할 때" }, { kind: "requirement", rule: "상황 없음" }] },
-		{ project: "p", workdir: W, now, categories },
-	);
-	assert.ok("harness" in made);
-	const h = made.harness;
-	assert.equal(h.category, "그림");
-	assert.deepEqual(h.procedure.map((s) => [s.step, s.kind, s.support]), [["결과 파일 확인", "결과 확인", "0/0"], ["그림 그리기", undefined, "0/0"]]);
-	assert.deepEqual(h.rules.map((r) => [r.id, r.rule, r.condition]), [["R1", "그림은 tmp/에 둔다", "그림을 저장할 때"]]);
-	assert.equal(made.notes.length, 2);
-	assert.equal(h.source, "local");
-});
-
-// ---- run end ---------------------------------------------------------------------------------------------------------------
 
 function run(h: Harness, edit?: (todo: HarnessTodo) => void): Used {
 	const todo = new HarnessTodo([]);

@@ -6,8 +6,8 @@
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Harness } from "../extension/harness.ts";
-import type { RunRecord } from "../extension/rag.ts";
+import type { Harness } from "../../extension/harness/format.ts";
+import type { RunRecord } from "../../extension/storage/rag.ts";
 
 const REQUIRED = ["format", "id", "name", "scope", "project", "version", "status", "trigger", "procedure", "rules", "done_when", "evidence"];
 

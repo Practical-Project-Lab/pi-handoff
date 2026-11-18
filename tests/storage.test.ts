@@ -3,10 +3,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { candidates, fetchHarnesses, PUBLISH_AFTER, recordUse } from "../extension/catalog.ts";
-import { ragClient } from "../extension/rag.ts";
-import { LocalStore } from "../extension/store.ts";
-import { harness, type MockRag, startMockRag } from "./mock-rag.ts";
+import { candidates, fetchHarnesses, PUBLISH_AFTER, recordUse } from "../extension/storage/catalog.ts";
+import { LocalStore } from "../extension/storage/local.ts";
+import { ragClient } from "../extension/storage/rag.ts";
+import { harness, type MockRag, startMockRag } from "./support/mock-rag.ts";
 
 let mock: MockRag;
 before(async () => {

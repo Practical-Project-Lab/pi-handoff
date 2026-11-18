@@ -10,7 +10,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Harness, Summary } from "./harness.ts";
+import type { Harness, Summary } from "../harness/format.ts";
 
 export interface Usage {
 	uses: number;

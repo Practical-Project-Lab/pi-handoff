@@ -215,7 +215,7 @@ def install() -> None:
     link_extension()
     models = AGENT_DIR / "models.json"
     if not models.exists():  # pi 0.73's ChatGPT model list predates the models a ChatGPT account serves now
-        shutil.copy(ROOT / "models.json", models)
+        shutil.copy(ROOT / "config" / "models.json", models)
     print(f"pi {pi_version()} 준비됨. 처음이면 pi 안에서 /login", file=sys.stderr)
 
 

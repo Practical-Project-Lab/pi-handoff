@@ -1,7 +1,7 @@
 /**
- * Procedure steps of a tool call, the same rule catalog handoff uses to build harnesses (handoff
+ * The step catalog: which procedure step a tool call is, the same rules handoff uses to build harnesses (handoff
  * src/handoff/abstraction.py DEFAULT_STEPS, tools/kinds.py TOOL_KINDS). Used for pi's own calls (TODO evidence,
- * developer mode) and for the recorded calls of past episodes (harness generation).
+ * developer mode) and for the recorded calls of past episodes (handoff_episodes).
  */
 
 // agent -> recorded tool -> harness-neutral tool kind
@@ -67,7 +67,7 @@ const STEPS: [string, Match][] = [
 	["웹 검색", (kind) => kind === "web"],
 ];
 
-/** Step names, in catalog order. A generated harness may only use these (so its TODO can be checked off). */
+/** Step names, in catalog order: the `kind` values a harness step may have. */
 export const STEP_NAMES: readonly string[] = STEPS.map(([name]) => name);
 
 /** What each step means, for the generator's prompt (what the matcher above counts as that step). */
@@ -112,8 +112,4 @@ export function stepSequence(agent: string, calls: { tool: string; input: object
 		if (s && out[out.length - 1] !== s) out.push(s);
 	}
 	return out;
-}
-
-export function classify(toolName: string, input: object): string | undefined {
-	return classifyCall(toolName, input)?.step;
 }

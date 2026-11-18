@@ -10,10 +10,10 @@
  *   REST POST /v1/search, GET /v1/episodes/{id}  -> past episodes                               (rag_db: implemented)
  *
  * The server may delete any harness at any time: a listed id can come back in `missing`, and the agent never relies
- * on a harness staying there (its own harnesses stay in the local store, store.ts).
+ * on a harness staying there (its own harnesses stay in the local store, storage/local.ts).
  */
 
-import type { Harness, Summary } from "./harness.ts";
+import type { Harness, Summary } from "../harness/format.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";

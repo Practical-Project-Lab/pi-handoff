@@ -1,7 +1,4 @@
-/** handoff.harness/v1 (rag_db api/harness.py HARNESS_SCHEMA) and one JSON call to pi's current model. */
-
-import { complete, type Message } from "@mariozechner/pi-ai";
-import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
+/** The harness format handoff.harness/v1 (rag_db api/harness.py HARNESS_SCHEMA) plus `category` and step `kind`. */
 
 export interface Binding {
 	kind: string;
@@ -12,7 +9,7 @@ export interface Binding {
 }
 /**
  * A procedure step. `step` is its title: kept across runs; what was actually done in a run is that run's detail
- * (rag.ts RunRecord). `kind` = the catalog step (steps.ts) the title is an instance of, for mechanical evidence; harnesses
+ * (storage/rag.ts RunRecord). `kind` = the catalog step (harness/steps.ts) the title is an instance of, for mechanical evidence; harnesses
  * built by handoff have catalog names as titles and no `kind`.
  */
 export interface Step {
@@ -74,25 +71,3 @@ export function structureKey(steps: { step: string }[], rules: { kind: string; r
 
 // pi tool names for the harness-neutral binding kinds
 export const PI_TOOL: Record<string, string> = { shell: "bash", read: "read", edit: "edit", write: "write", search: "grep", ask_user: "handoff_ask" };
-
-/** What a model call needs from the extension context (a snapshot works after the run ended). */
-export type ModelContext = Pick<ExtensionContext, "model" | "modelRegistry" | "signal">;
-
-/** One call to pi's current model; returns the JSON object in its answer. */
-export async function askModel(ctx: ModelContext, systemPrompt: string, text: string): Promise<Record<string, unknown>> {
-	if (!ctx.model) throw new Error("pi에 선택된 모델이 없습니다");
-	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
-	if (!auth.ok || !auth.apiKey) throw new Error(auth.ok ? `${ctx.model.provider} API 키가 없습니다` : auth.error);
-	const user: Message = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-	const reply = await complete(ctx.model, { systemPrompt, messages: [user] }, {
-		apiKey: auth.apiKey,
-		headers: auth.headers,
-		signal: ctx.signal,
-	});
-	const answer = reply.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-	const json = answer.match(/\{[\s\S]*\}/);
-	if (!json) throw new Error(`모델 응답에서 JSON을 읽지 못했습니다: ${answer.slice(0, 200)}`);
-	const parsed: unknown = JSON.parse(json[0]);
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`모델 응답이 JSON 객체가 아닙니다: ${json[0].slice(0, 200)}`);
-	return Object.fromEntries(Object.entries(parsed));
-}

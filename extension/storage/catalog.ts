@@ -6,9 +6,9 @@
  *   published again (deleting is the server's call); the agent keeps using its local copy.
  */
 
-import type { Harness, Summary } from "./harness.ts";
+import type { Harness, Summary } from "../harness/format.ts";
+import type { LocalStore } from "./local.ts";
 import type { PublishResult, RagClient } from "./rag.ts";
-import type { LocalStore } from "./store.ts";
 
 export const PUBLISH_AFTER = 10;
 

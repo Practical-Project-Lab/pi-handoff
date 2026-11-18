@@ -5,11 +5,11 @@
  * past episodes and harness details it can look up if it wants (handoff_episodes, handoff_details), not required.
  *
  * This module turns the tool's arguments into a handoff.harness/v1 harness (code: validation, ids, defaults) and
- * builds harnesses derived from an existing one when the run changed its titles or rules (lifecycle.ts).
+ * builds harnesses derived from an existing one when the run changed its titles or rules (pipeline/finalize.ts).
  */
 
 import { createHash } from "node:crypto";
-import { categoryOf, type Harness, type Rule, type Step } from "./harness.ts";
+import { categoryOf, type Harness, type Rule, type Step } from "./format.ts";
 import { STEP_MEANING, STEP_NAMES } from "./steps.ts";
 
 export interface AuthorStep {

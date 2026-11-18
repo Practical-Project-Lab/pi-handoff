@@ -5,17 +5,17 @@
  * - one item per step (its title) of every task harness; steps the applicability check excluded start as skipped
  * - pi updates it with `handoff_todo`: start / done (+ the step's detail: what was actually done) / skip (+ reason) /
  *   add (a new step title in a harness) / view
- * - every tool call is classified into a catalog step (steps.ts) and counted on the matching item, with its command /
+ * - every tool call is classified into a catalog step (harness/steps.ts) and counted on the matching item, with its command /
  *   file, so the list shows which steps really ran and the run's details carry what each step touched
  *
  * Titles and rules are the harness; skip and detail belong to this run only. `stepsOf` is the harness's procedure as
  * it is now (added steps included, revised ones replaced), compared with the stored one at the end of the run.
  */
 
-import type { StepCheck } from "./check.ts";
-import { PI_TOOL, type Step } from "./harness.ts";
-import type { RunStep } from "./rag.ts";
-import { classifyCall } from "./steps.ts";
+import { PI_TOOL, type Step } from "../harness/format.ts";
+import { classifyCall } from "../harness/steps.ts";
+import type { StepCheck } from "../pipeline/check.ts";
+import type { RunStep } from "../storage/rag.ts";
 
 export type Status = "pending" | "in_progress" | "done" | "skipped";
 
@@ -26,7 +26,7 @@ export interface TodoItem {
 	step: Step; // the step as the harness has it now
 	core: boolean;
 	example?: string; // the recorded command / path, in pi tool terms
-	blockers: string[]; // why pi cannot run the step as recorded (check.ts)
+	blockers: string[]; // why pi cannot run the step as recorded (pipeline/check.ts)
 	notes: string[];
 	status: Status;
 	reason?: string; // why it was skipped

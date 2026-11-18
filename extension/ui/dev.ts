@@ -13,7 +13,7 @@
  */
 
 import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
-import type { HarnessTodo } from "./todo.ts";
+import type { HarnessTodo } from "../run/todo.ts";
 
 export class DevView {
 	private stages: string[] = [];

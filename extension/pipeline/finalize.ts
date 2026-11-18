@@ -8,14 +8,14 @@
  *              update        a lasting change of an existing harness → its next version (same id, local store)
  *              variant       only for this kind of situation → one more harness in the same category
  *              new_category  not this category's work → a harness in a new category
- * Every local harness used counts one use (catalog.ts recordUse: published at PUBLISH_AFTER).
+ * Every local harness used counts one use (storage/catalog.ts recordUse: published at PUBLISH_AFTER).
  */
 
-import { derive } from "./author.ts";
-import { recordUse, type UseOutcome } from "./catalog.ts";
-import { categoryOf, type Harness, type Rule, type Step, structureKey } from "./harness.ts";
-import type { RagClient, RunRecord, RunStep } from "./rag.ts";
-import type { LocalStore } from "./store.ts";
+import { derive } from "../harness/author.ts";
+import { categoryOf, type Harness, type Rule, type Step, structureKey } from "../harness/format.ts";
+import { recordUse, type UseOutcome } from "../storage/catalog.ts";
+import type { LocalStore } from "../storage/local.ts";
+import type { RagClient, RunRecord, RunStep } from "../storage/rag.ts";
 
 export interface Used {
 	harness: Harness; // as it was applied
