@@ -12,6 +12,7 @@ import { categoryOf } from "../harness/format.ts";
 import { STEP_NAMES } from "../harness/steps.ts";
 import { renderRules, TODO_GUIDE } from "../run/prompt.ts";
 import { NO_UI_STOP, type Session } from "../session.ts";
+import { authoredDiff } from "../ui/report.ts";
 import { reply } from "./reply.ts";
 
 export function registerHarnessTool(s: Session): void {
@@ -66,13 +67,7 @@ export function registerHarnessTool(s: Session): void {
 				if ("error" in made) return reply(`오류: ${made.error}`);
 				const h = made.harness;
 				const exists = categories.includes(categoryOf(h));
-				s.print(ctx, [
-					"handoff 하네스 (pi가 작성)",
-					`[작업] ${h.name} · 카테고리 ${categoryOf(h)} (${exists ? "기존" : "새"})`,
-					...h.procedure.map((x, i) => `  ${i + 1}. ${x.core ? "[핵심] " : ""}${x.step}${x.kind ? ` (${x.kind})` : ""}`),
-					...h.rules.map((r) => `  ${r.id} ${r.kind === "prohibition" ? "금지" : "필수"}: ${r.rule} (적용: ${r.condition})`),
-					...made.notes.map((n) => `  (코드가 뺀 것) ${n}`),
-				]);
+				s.printDiff(ctx, "handoff 하네스", authoredDiff(h, `카테고리 ${categoryOf(h)} (${exists ? "기존" : "새"})`, made.notes));
 				const decision = await s.approval(ctx, "handoff: pi가 작성한 위 하네스로 진행할까요?");
 				s.dev?.stage(`⑤ 작성한 하네스 ${h.name} [${categoryOf(h)}${exists ? "" : ", 새 카테고리"}] 진행 확인: ${decision} · ${s.howApproved(ctx)}`);
 				applied.awaiting = false;

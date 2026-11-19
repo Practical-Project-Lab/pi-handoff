@@ -9,6 +9,7 @@ import type { Candidate, Origin } from "./storage/catalog.ts";
 import type { LocalStore } from "./storage/local.ts";
 import type { RagClient } from "./storage/rag.ts";
 import type { DevView } from "./ui/dev.ts";
+import { type DiffLine, paint } from "./ui/diff.ts";
 
 /** One instruction: its harnesses as applied, the TODO, and how the run changed them. */
 export interface Applied {
@@ -57,6 +58,11 @@ export class Session {
 	print(ctx: ExtensionContext, lines: string[], type: "info" | "warning" = "info"): void {
 		if (ctx.hasUI) ctx.ui.notify(lines.join("\n"), type);
 		else console.error(lines.map((l) => `[handoff] ${l}`).join("\n"));
+	}
+
+	/** A diff report, colored in the UI or on a terminal. */
+	printDiff(ctx: ExtensionContext, title: string, lines: DiffLine[], type: "info" | "warning" = "info"): void {
+		this.print(ctx, [title, ...paint(lines, ctx.hasUI || process.stderr.isTTY === true)], type);
 	}
 
 	/** The TODO widget; in developer mode the dev panel shows it (with tool-call counts) instead. */

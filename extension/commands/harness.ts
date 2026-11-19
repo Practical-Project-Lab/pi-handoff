@@ -7,7 +7,8 @@ import { render } from "../run/prompt.ts";
 import type { Session } from "../session.ts";
 import { type Candidate, candidates } from "../storage/catalog.ts";
 import { ragClient } from "../storage/rag.ts";
-import { report } from "../ui/report.ts";
+import { paint } from "../ui/diff.ts";
+import { reportDiff } from "../ui/report.ts";
 
 async function list(ctx: ExtensionContext): Promise<void> {
 	const server = serverFor(ctx.cwd);
@@ -49,7 +50,8 @@ export function registerHarnessCommand(s: Session): void {
 				await list(ctx);
 			} else if (sub === "show") {
 				const a = s.current;
-				ctx.ui.notify(a ? [...report(a.checked, s.label(a)), "── 시스템 프롬프트에 붙인 내용", render(a)].join("\n") : "이번 지시에 적용된 하네스가 없습니다.", "info");
+				const body = a ? [...paint(reportDiff(a.checked, s.label(a)), true), "── 시스템 프롬프트에 붙인 내용", render(a)] : ["이번 지시에 적용된 하네스가 없습니다."];
+				ctx.ui.notify(body.join("\n"), "info");
 			} else if (sub === "approve auto" || sub === "approve ask") {
 				s.autoApprove = sub === "approve auto";
 				ctx.ui.notify(s.autoApprove ? "하네스 확인 후 자동으로 진행합니다." : "하네스 확인 후 진행 여부를 묻습니다.", "info");

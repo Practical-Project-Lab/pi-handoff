@@ -36,10 +36,17 @@ export interface Decision {
 	reason: string;
 }
 
+export interface HarnessShape {
+	name: string;
+	steps: Step[];
+	rules: Rule[];
+}
+
 export interface Outcome {
 	saved?: Harness;
 	action: "kept" | "saved" | "update" | "variant" | "new_category";
 	lines: string[]; // mechanical report
+	change?: { before: HarnessShape; after: HarnessShape; title: string }; // a harness changed during the run
 	use?: UseOutcome;
 }
 
@@ -122,6 +129,7 @@ export async function finalize(
 	}
 
 	let saved: Harness | undefined;
+	let change: Outcome["change"];
 	let action: Outcome["action"];
 	if (!modified) {
 		action = u.origin === "new" ? "saved" : "kept";
@@ -157,12 +165,17 @@ export async function finalize(
 		const what = { update: `${saved.name} v${saved.version}로 갱신`, variant: `같은 카테고리 "${categoryOf(saved)}"에 ${saved.name} 추가`, new_category: `새 카테고리 "${categoryOf(saved)}"에 ${saved.name}` }[action];
 		const asked = d.decision !== action ? ` (판단 ${d.decision}${d.target ? ` ${d.target}` : ""}${d.category ? ` "${d.category}"` : ""}를 쓸 수 없어 ${action})` : "";
 		lines.push(`${u.harness.name}: 단계·규칙이 바뀜 → ${what}${asked} — ${d.reason}`);
+		change = {
+			before: { name: u.harness.name, steps: u.harness.procedure, rules: u.harness.rules.filter((r) => r.active !== false) },
+			after: { name: saved.name, steps: saved.procedure, rules: saved.rules },
+			title: `${saved.name} v${saved.version} · ${what}`,
+		};
 	}
 
 	const counted = saved ?? (u.origin === "local" ? u.harness : undefined);
 	const use = counted ? await recordUse(deps.local, deps.rag, counted.id, deps.now, deps.signal) : undefined;
 	if (use) lines.push(`로컬 하네스 ${counted?.name}: 사용 ${use.uses}회${use.published ? " → rag 서버에 올림" : use.publishError ? ` → 올리지 못함: ${use.publishError}` : ""}`);
-	return { saved, action, lines, use };
+	return { saved, action, lines, change, use };
 }
 
 export function readDecision(answer: Record<string, unknown>): Decision {

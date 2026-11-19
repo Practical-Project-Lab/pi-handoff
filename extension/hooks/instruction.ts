@@ -6,7 +6,7 @@ import { localStore, serverFor } from "../project.ts";
 import { render } from "../run/prompt.ts";
 import { type Applied, NO_UI_STOP, type Session } from "../session.ts";
 import { DevView } from "../ui/dev.ts";
-import { report } from "../ui/report.ts";
+import { reportDiff } from "../ui/report.ts";
 
 export function registerInstructionHooks(s: Session): void {
 	const { pi } = s;
@@ -37,7 +37,7 @@ export function registerInstructionHooks(s: Session): void {
 
 		const { checked } = applied;
 		const tasks = checked.harnesses.filter((h) => h.scope === "task");
-		if (checked.harnesses.length) s.print(ctx, ["handoff 하네스", ...report(checked, s.label(applied))]);
+		if (checked.harnesses.length) s.printDiff(ctx, "handoff 하네스", reportDiff(checked, s.label(applied)));
 		if (tasks.length) {
 			const decision = await s.approval(ctx, "handoff: 위 수정된 하네스로 진행할까요?");
 			s.dev?.stage(`⑤ 진행 확인: ${{ go: "하네스로 진행", bare: "하네스 없이 진행", stop: "시작하지 않음" }[decision]} · ${s.howApproved(ctx)}`);
