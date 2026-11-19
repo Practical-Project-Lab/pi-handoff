@@ -14,7 +14,7 @@
 | 로컬 저장·업로드 | 에이전트가 만든 하네스는 로컬에 두고, 10회 사용되면 rag 서버에 올린다 |
 | 개발 모드 | 모든 단계와 도구 호출 분류를 기계적으로 표시한다 |
 
-자세한 설명은 [docs/](docs/README.md).
+자세한 설명은 [docs/](docs/README.md). 구성 요소가 연결되는 구조는 [docs/architecture.md](docs/architecture.md).
 
 ## 필요한 것
 
