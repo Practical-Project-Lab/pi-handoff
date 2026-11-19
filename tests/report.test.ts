@@ -29,7 +29,9 @@ test("report: excluded steps and rules are removed, a blocked core step is chang
 	});
 	const checked = await checkEnvironment([h], "/work/p", async () => new Set(["nvidia-smi", "conda"]));
 	checked.rules[1].exclude = "지시: 설정을 바꾼 새 학습이다";
-	const ops = reportDiff(checked).filter((l) => l.op !== " ").map((l) => `${l.op} ${l.text.replace(/ — .*?(?=  ←|$)/, "")}`);
+	const ops = reportDiff(checked)
+		.filter((l) => l.op !== " " && l.op !== "=")
+		.map((l) => `${l.op} ${l.text.replace(/ — .*?(?=  ←|$)/, "")}`);
 	assert.deepEqual(ops, [
 		"@ [작업] 작업 c-1 v1",
 		"- S2 GPU 확인  ← 제외: 환경: nvidia-smi 없음",

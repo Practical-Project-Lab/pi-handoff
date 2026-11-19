@@ -1,22 +1,23 @@
-/** git diff style output: context ("  "), removed or changed ("- ", red), new ("+ ", green), hunk headers ("@@", cyan). */
+/** git diff style output: headers ("--- / +++"), context ("  "), removed or changed ("- ", red), new ("+ ", green), hunks ("@@", cyan). */
 
 export interface DiffLine {
-	op: " " | "-" | "+" | "@";
+	op: "=" | " " | "-" | "+" | "@";
 	text: string;
 }
 
+export const header = (text: string): DiffLine => ({ op: "=", text });
 export const ctxLine = (text: string): DiffLine => ({ op: " ", text });
 export const removed = (text: string): DiffLine => ({ op: "-", text });
 export const added = (text: string): DiffLine => ({ op: "+", text });
 export const hunk = (text: string): DiffLine => ({ op: "@", text });
 
-const COLOR: Record<DiffLine["op"], string> = { " ": "", "-": "\x1b[31m", "+": "\x1b[32m", "@": "\x1b[36m" };
+const COLOR: Record<DiffLine["op"], string> = { "=": "", " ": "", "-": "\x1b[31m", "+": "\x1b[32m", "@": "\x1b[36m" };
 const RESET_FG = "\x1b[39m"; // foreground only: keeps whatever style the UI wraps the text in
 
 /** One string per line; colored when `color` (a UI, or a terminal on stderr). */
 export function paint(lines: DiffLine[], color: boolean): string[] {
 	return lines.map(({ op, text }) => {
-		const line = op === "@" ? `@@ ${text} @@` : `${op} ${text}`;
+		const line = op === "@" ? `@@ ${text} @@` : op === "=" ? text : `${op} ${text}`;
 		return color && COLOR[op] ? `${COLOR[op]}${line}${RESET_FG}` : line;
 	});
 }

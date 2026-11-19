@@ -5,7 +5,7 @@
 
 import { type Harness, PI_TOOL, type Rule, type Step } from "../harness/format.ts";
 import type { Checked, StepCheck } from "../pipeline/check.ts";
-import { added, ctxLine, type DiffLine, hunk, lineDiff, removed } from "./diff.ts";
+import { added, ctxLine, type DiffLine, header, hunk, lineDiff, removed } from "./diff.ts";
 
 const ruleText = (r: Pick<Rule, "kind" | "rule">) => `${r.kind === "prohibition" ? "금지" : "필수"}: ${r.rule}`;
 const stepText = (s: StepCheck) => `S${s.id} ${s.step.core ? "[핵심] " : ""}${s.step.step}`;
@@ -30,7 +30,7 @@ function summary(checked: Checked): DiffLine[] {
 
 /** `label`: what to show after a harness's name (category, origin, uses). */
 export function reportDiff(checked: Checked, label: (h: Harness) => string = () => ""): DiffLine[] {
-	const out: DiffLine[] = [ctxLine("--- 불러온 하네스"), ctxLine("+++ 이번 지시에 적용"), ...summary(checked)];
+	const out: DiffLine[] = [header("--- 불러온 하네스"), header("+++ 이번 지시에 적용"), ...summary(checked)];
 	for (const h of checked.harnesses) {
 		out.push(hunk(`[${h.scope === "global" ? "전역" : "작업"}] ${h.name} v${h.version}${label(h)}`));
 		for (const s of checked.steps.filter((x) => x.harness === h)) {
@@ -55,7 +55,7 @@ export function reportDiff(checked: Checked, label: (h: Harness) => string = () 
 /** A harness pi just authored: every line is new; what the code dropped from pi's call is shown removed. */
 export function authoredDiff(h: Harness, label: string, dropped: string[]): DiffLine[] {
 	return [
-		ctxLine("+++ pi가 작성한 하네스"),
+		header("+++ pi가 작성한 하네스"),
 		hunk(`[작업] ${h.name} v${h.version} · ${label}`),
 		added(`적용 조건: ${h.trigger}`),
 		...h.procedure.map((s, i) => added(`S${i + 1} ${s.core ? "[핵심] " : ""}${s.step}${s.kind ? ` (${s.kind})` : ""}`)),
