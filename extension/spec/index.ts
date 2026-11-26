@@ -34,9 +34,14 @@ interface Draft {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bridge = fileURLToPath(new URL("./bridge.py", import.meta.url));
 const proposalFormat = readFileSync(new URL("../../modules/spec/scripts/detect_changes.py", import.meta.url), "utf8").split('"""')[1]!;
+const specTemplate = readFileSync(new URL("../../modules/spec/templates/spec_item.md", import.meta.url), "utf8").trimEnd();
 const workflow = `Spec is an additional evidence workflow, not a replacement for the handoff harness. Preserve its FIRST-TOOL authoring requirement. After that gate, read applicable specs before editing. Report violated specs and stop for user confirmation before contradicting them. At the end of substantive work call spec_material, classify real user requirements, draft proposals and call spec_verify, then spec_apply for explicit human approval of exact indices/contents. Finally spec_mark (only after decisions) and spec_status. Never write spec/ directly or invoke shell/CLI mutation procedures. Never use assistant claims, custom messages, synthetic reminders or attempted/failed edits as evidence. Do not silently defer a pending sync. No agent_end model loop is installed; /spec sync explicitly asks the current agent to draft, without a separate model/API.
 Tools only: spec_query, spec_material (active pi branch), spec_verify({proposals:[...]}), spec_apply({indices:[0,2]}), spec_mark, spec_status({complaints?:[...]}), spec_surface({file}). spec_apply and spec_mark require interactive UI and never accept model approval booleans or HANDOFF_AUTO_APPROVE. Declined proposals remain deferred until individually rejected by the human during marking. spec_surface is real Python/JS/TS extraction; Java is unsupported. Optional history uses SPEC_DB_BACKEND=none (default) or a compatible read-only sqlite prototype via SPEC_DB_PATH/SPEC_DB_SCOPE. MCP history.ask is unsupported; harness RAG is not that API.
 Only original plain-text interactive/RPC input bound to an exact delivered user message is evidence. Expanded templates/skills, transformed, ambiguous or untracked input are not evidence: ask the user to restate requirements directly in plain text. Proposal section must be one exact template heading, e.g. "3. 동작" or "3.F 렌더 조건", never a material hierarchy path such as "주문 합계 > 3. 동작". Add only user requirements, not execution requests or conventions. Section 2 comes from spec_surface; section 4 requires an original reason quotation. Preserve literal values and explicit scenario conditions.
+
+Authoritative Spec Markdown template (spec_item.md). Follow it when drafting Spec content; do not copy example values or placeholders as requirements. Use spec_surface for code-derived content, not shell commands.
+${specTemplate}
+
 Authoritative proposal JSON format:\n${proposalFormat.slice(proposalFormat.indexOf("수정안 형식"))}`;
 
 function proposalKey(proposal: Proposal): string {
@@ -101,7 +106,7 @@ export function registerSpecExtension(pi: ExtensionAPI, options: SpecOptions = {
 		async execute(_id, params, signal, _update, ctx) { return reply(await call(ctx, "query", params, signal)); },
 	});
 	pi.registerTool({
-		name: "spec_material", label: "Spec Material", description: "Collect real current pi session active-branch evidence and unprocessed user requests. Then draft proposals, verify, seek human approval, mark and judge status.",
+		name: "spec_material", label: "Spec Material", description: "Initialize missing Spec storage and collect real current pi session active-branch evidence and unprocessed user requests. Draft proposals using the Spec Markdown template, verify, seek human approval, mark and judge status.",
 		parameters: Type.Object({}),
 		async execute(_id, _params, signal, _update, ctx) { return mutate(ctx, async () => reply(await material(ctx, signal))); },
 	});
@@ -232,6 +237,11 @@ export function registerSpecExtension(pi: ExtensionAPI, options: SpecOptions = {
 				const result = await call<{ markdown: string }>(ctx, "status");
 				pi.sendMessage({ customType: "spec-status", content: result.markdown, display: true });
 			} else if (command === "sync") {
+				if (!ctx.sessionManager.getBranch().some((entry) => entry.type === "message" && entry.message.role === "user")) {
+					await call(ctx, "init");
+					ctx.ui.notify("Spec 저장소가 준비됐습니다. 요구사항을 입력한 뒤 /spec sync를 다시 실행하세요.", "info");
+					return;
+				}
 				const result = await material(ctx);
 				pi.sendMessage({ customType: "spec-sync", display: true, content: `User explicitly requested /spec sync. Classify the following actual material and draft proposals now (not a sync-complete claim). Use spec_verify, spec_apply with human UI decisions, spec_mark, then spec_status. Quote only user_messages. If none are spec requirements verify an empty array and ask to mark. Data follows:\n${JSON.stringify(result)}` }, { deliverAs: "nextTurn" });
 				pi.sendUserMessage("Process the queued /spec sync material using the Spec tools and explicit human approval.");

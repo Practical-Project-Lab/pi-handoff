@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -72,7 +72,7 @@ const proposal = (newText = "- Button is blue.", conflict?: string) => ({
 	evidence: [{ session_id: "s", seq: 2, quote: "Make button blue" }], ...(conflict ? { conflict } : {}),
 });
 
-test("no UI blocks apply/mark and performs no spec writes even with auto-approval env", async () => {
+test("no UI blocks spec and approval-log writes even with auto-approval env", async () => {
 	const f = fixture();
 	const previousApproval = process.env.HANDOFF_AUTO_APPROVE;
 	process.env.HANDOFF_AUTO_APPROVE = "1";
@@ -82,7 +82,7 @@ test("no UI blocks apply/mark and performs no spec writes even with auto-approva
 		f.ctx.hasUI = false;
 		assert.match(JSON.stringify((await f.execute("spec_apply", { indices: [0] })).details), /requires explicit human UI/);
 		assert.match(JSON.stringify((await f.execute("spec_mark")).details), /requires human UI/);
-		assert.equal(existsSync(path.join(f.cwd, "spec")), false);
+		assert.deepEqual(readdirSync(path.join(f.cwd, "spec")), ["_config.json"]);
 		assert.equal(f.questions.length, 0);
 	} finally {
 		if (previousApproval === undefined) delete process.env.HANDOFF_AUTO_APPROVE;
@@ -127,7 +127,6 @@ test("changed spec after verify or approval blocks write; model cannot supply us
 		assert.match(JSON.stringify((await f.execute("spec_apply", { indices: [0] })).details), /failed verification/);
 		await f.execute("spec_verify", { proposals: [proposal()] });
 		// An external writer changes the spec tree while the human is reviewing.
-		mkdirSync(path.join(f.cwd, "spec"));
 		writeFileSync(path.join(f.cwd, "spec", "other.md"), "# Other\n");
 		f.answers.push(true);
 		await assert.rejects(f.execute("spec_apply", { indices: [0] }), /changed after review/);
@@ -143,7 +142,7 @@ test("moving to another branch invalidates verified material before any write", 
 		f.ctx.sessionManager.getBranch = () => [];
 		f.answers.push(true);
 		await assert.rejects(f.execute("spec_apply", { indices: [0] }), /no longer on the active branch/);
-		assert.equal(existsSync(path.join(f.cwd, "spec")), false);
+		assert.deepEqual(readdirSync(path.join(f.cwd, "spec")), ["_config.json"]);
 	} finally { f.cleanup(); }
 });
 
@@ -168,11 +167,15 @@ test("sync queues custom material then starts normal prompt preflight with exten
 		assert.deepEqual(f.sent[0]!.options, { deliverAs: "nextTurn" });
 		assert.deepEqual(f.dispatch, ["custom", "user"]);
 		assert.match(f.userRequests[0]!, /queued \/spec sync material/);
+		const started = await f.hooks.get("before_agent_start")!({ systemPrompt: "BASE", prompt: f.userRequests[0] }, f.ctx) as { systemPrompt: string };
+		assert.match(started.systemPrompt, /## 2\. 공개 표면[\s\S]*모듈 수준 상수 — 실제 값으로 선언/);
+		assert.match(started.systemPrompt, /#### Scenario: <이름>\n- \*\*WHEN\*\* <조건>\n- \*\*THEN\*\* <기대 결과>/);
+		assert.match(started.systemPrompt, /Authoritative proposal JSON format:[\s\S]*"evidence"/);
 		await f.hooks.get("input")!({ text: f.userRequests[0], source: "extension" }, f.ctx);
 		await f.deliver(f.userRequests[0]!);
 		const material = (await f.execute("spec_material")).details as { material: { turns: unknown[] } };
 		assert.equal(material.material.turns.length, 1);
-		assert.equal(existsSync(path.join(f.cwd, "spec")), false);
+		assert.deepEqual(readdirSync(path.join(f.cwd, "spec")), ["_config.json"]);
 	} finally { f.cleanup(); }
 });
 
@@ -190,7 +193,7 @@ test("a live human approval cannot race material refresh or proposal replacement
 		assert.match(JSON.stringify((await f.execute("spec_verify", { proposals: [] })).details), /review is in progress/);
 		dialog.resolve(false);
 		await applying;
-		assert.equal(existsSync(path.join(f.cwd, "spec")), false);
+		assert.deepEqual(readdirSync(path.join(f.cwd, "spec")), ["_config.json"]);
 	} finally { f.cleanup(); }
 });
 
@@ -213,6 +216,30 @@ test("status on a new project does not require an already persisted session", as
 		const result = (await f.execute("spec_status")).details as { markdown: string };
 		assert.match(result.markdown, /No specs/);
 		assert.equal(existsSync(path.join(f.cwd, "spec")), false);
+	} finally { f.cleanup(); }
+});
+
+test("sync initializes a new project without a transcript or model turn and preserves custom config on subsequent sync", async () => {
+	const f = fixture();
+	try {
+		rmSync(f.sessionFile);
+		f.ctx.sessionManager.getBranch = () => [];
+		await f.commands.get("spec")!.handler("sync", f.ctx);
+		const spec = path.join(f.cwd, "spec");
+		const config = path.join(spec, "_config.json");
+		assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), { test_commands: [] });
+		assert.deepEqual(readdirSync(spec), ["_config.json"]);
+		assert.deepEqual(f.dispatch, []);
+		assert.match(JSON.stringify((await f.execute("spec_status")).details), /No specs/);
+
+		const custom = '{"test_commands":["make verify"]}\n';
+		writeFileSync(config, custom);
+		const existing = path.join(spec, "existing.md");
+		writeFileSync(existing, "# Existing\n");
+		await f.commands.get("spec")!.handler("sync", f.ctx);
+		assert.equal(readFileSync(config, "utf8"), custom);
+		assert.equal(readFileSync(existing, "utf8"), "# Existing\n");
+		assert.deepEqual(f.dispatch, []);
 	} finally { f.cleanup(); }
 });
 

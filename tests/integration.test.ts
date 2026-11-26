@@ -74,6 +74,7 @@ test("the single plugin saves evidence-based documents and injects matching team
 	assert.match(systemPrompt, /document_prepare/);
 	assert.match(systemPrompt, /value.*2/s);
 	assert.match(systemPrompt, /하네스 작성/);
+	assert.match(systemPrompt, /#### Scenario: <이름>\n- \*\*WHEN\*\* <조건>\n- \*\*THEN\*\* <기대 결과>/);
 	const ready = await f.tools.get("document_prepare")!.execute("d1", { question: "source.py value 함수 문서", files: ["source.py"] }, undefined, undefined, f.ctx);
 	assert.equal(ready.details.status, "prepared");
 	const saved = await f.tools.get("document_complete")!.execute("d2", { session_id: ready.details.session_id, markdown }, undefined, undefined, f.ctx);

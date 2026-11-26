@@ -53,20 +53,38 @@ def assert_material(material, events):
                 raise ValueError('Material is no longer on the active branch; collect it again')
 
 
+def initialize_spec(spec):
+    config = D.safe_path(spec, '_config.json')
+    if os.path.isfile(config):
+        return
+    with D.project_lock(spec):
+        os.makedirs(spec, exist_ok=True)
+        config = D.safe_path(spec, '_config.json')
+        try:
+            with open(config, 'x', encoding='utf-8') as target:
+                target.write('{\n  "test_commands": []\n}\n')
+        except FileExistsError:
+            if not os.path.isfile(config):
+                raise
+
+
 def main(request):
     cwd = os.path.realpath(request['cwd'])
     if cwd != request['cwd']:
         raise ValueError('Project root must be canonical')
     spec = D.safe_path(cwd, 'spec')
     # Validate every data file before upstream readers can follow symlinks.
-    D.spec_files(spec)
+    spec_files = D.spec_files(spec)
     op = request['op']
+    if op == 'init':
+        initialize_spec(spec)
+        return {'ready': True}
     if op == 'query':
         result = Q.search(spec, request.get('instruction', ''), request.get('files', []))
         decisions = db_adapter.past_decisions(request.get('instruction', ''), request.get('files', []))
         return {'result': result, 'decisions': decisions, 'markdown': Q.render(result, decisions)}
-    if op == 'status' and not os.path.isdir(spec):
-        return {'markdown': 'No specs: spec/ does not exist.', 'summary': {}}
+    if op == 'status' and not spec_files:
+        return {'markdown': 'No specs: no Spec Markdown files.', 'summary': {}}
     if op == 'surface':
         path = D.safe_path(cwd, request['file'])
         if not path.endswith(('.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts')):
@@ -76,6 +94,7 @@ def main(request):
     key = hashlib.sha256(request['sessionId'].encode()).hexdigest()[:24]
     work = D.safe_path(cwd, '.spec_work/' + key)
     if op == 'material':
+        initialize_spec(spec)
         material = D.build_material(events, spec)
         os.makedirs(work, exist_ok=True)
         for name, value in [('material.json', material), ('events.jsonl', events)]:
