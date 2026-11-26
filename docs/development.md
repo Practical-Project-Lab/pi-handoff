@@ -30,6 +30,8 @@ extension/
     end.ts              agent_end
   tools/                handoff_harness, handoff_todo, handoff_episodes·details, handoff_ask
   commands/harness.ts   /harness
+  document/             내장 문서 엔진 연결 (document_* 도구, /doc)
+  spec/                 Spec 조회·세션 수집·검증·승인·상태
   ui/
     report.ts           하네스 보고서 출력
     dev.ts              개발 모드 패널
@@ -40,19 +42,26 @@ tests/
   support/mock-rag.ts   목 rag 서버
 config/models.json      pi 모델 목록
 run.py                  설치·실행 도구
+modules/
+  document/             팀 document Python 엔진·Pi 어댑터·자료·테스트
+  spec/                 팀 Spec 스크립트·스킬·템플릿·테스트
 ```
 
 ## 테스트
 
 ```sh
-npm install
-npm run check    # tsc --noEmit
-npm test         # node --test tests/*.test.ts
+python3 run.py install --dev
+npm run check
+npm test
+DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapters/pi/tests/*.test.mjs
+.venv/bin/python -m pytest modules/spec/tests -q
 ```
 
 - 테스트는 목 rag 서버(`tests/support/mock-rag.ts`)를 띄워 실제 HTTP로 호출한다. 목 서버는 rag_db에 구현된 `harness.list`·`harness.get`·`/v1/search`·`/v1/episodes/{id}`와 정의만 있는 `harness.publish`·`harness.record_run`·`harness.runs`를 구현한다.
 - 모델 호출이 필요한 판단(재분류)은 테스트에서 고정된 답으로 대신한다.
 - 확장 코드를 고치면 다음 `pi` 실행에 반영된다(`extension/`이 심볼릭 링크로 연결돼 있다).
+- Python 엔진과 통합 승인 테스트는 실제 Python 프로세스를 사용한다. 모델을 대역으로 쓰는 단위 테스트와 실제 Pi·모델 실행 검증은 구분한다.
+- 반입 원본과 변경점은 [integration.md](integration.md)에 기록한다. 런타임은 `../document`·`../Spec`에 의존하지 않는다.
 
 ## 개발 모드 출력
 

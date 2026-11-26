@@ -1,11 +1,14 @@
 {
   "name": "pi-handoff",
   "private": true,
-  "description": "pi extension: apply the user's work methods (harnesses) from the rag server for every instruction",
+  "description": "One pi plugin for task harnesses, evidence-based handoff documents, and approved team specs",
   "type": "module",
+  "keywords": ["pi-package"],
+  "engines": { "node": ">=22" },
+  "pi": { "extensions": ["./extension/index.ts"] },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts extension/document/*.test.ts extension/spec/*.test.ts modules/document/adapters/pi/tests/*.test.mjs"
   },
   "devDependencies": {
     "@mariozechner/pi-coding-agent": "0.73.1",

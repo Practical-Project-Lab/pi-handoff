@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "repo_root": "..",
+  "repo_id": "demo/orders",
+  "feature": "주문 생성",
+  "question": "주문 생성의 정상 흐름과 예외, 테스트의 기대값과 수정 주의점을 설명해 줘",
+  "target": {"files": ["examples/repository/order.py"]},
+  "snapshot": {"mode": "working_tree"},
+  "sources": [
+    {"path": "examples/repository/test_order.py", "source_type": "test"},
+    {"path": "examples/repository/SPEC.md", "source_type": "spec"}
+  ],
+  "history": {"mode": "none"},
+  "output_dir": "./outputs/order-generated-01"
+}

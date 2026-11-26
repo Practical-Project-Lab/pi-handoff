@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""pi on this machine + a rag server per project in Docker (standard library only; needs docker or colima, npm).
+"""One pi plugin for harnesses, documents and specs, plus a rag server per project in Docker.
 
 Every project has its own rag server (own episode DB, own harnesses). The project is the working directory's name
 unless --project says otherwise.
 
-    python3 run.py install                                       # pi 0.73.1 (npm -g) + this extension for every pi
+    python3 run.py install                                       # pi 0.73.1 + unified plugin + Python engine
+    python3 run.py install --dev                                 # also TypeScript / Python test dependencies
     cd <project> && python3 <pi-handoff>/run.py                  # pi here, with this project's rag server
     python3 run.py --scenario gir                                # GIR-shaped repo + the GIR project (needs ../handoff)
     python3 run.py ingest --project NAME <transcript.jsonl>...   # add claude-code / omp sessions to NAME's rag server
@@ -22,6 +23,7 @@ unless --project says otherwise.
   (.data/projects/<project>/port).
 - Each run records the folder → server URL in <agent dir>/pi-handoff.json, so plain `pi` in that folder later finds
   the same project's server.
+- Document and Spec cores ship in modules/. Python 3.11+ is installed in .venv; no sibling plugin repos needed.
 """
 
 from __future__ import annotations
@@ -209,14 +211,24 @@ def link_extension() -> None:
     print(f"확장 연결: {link} -> {target}", file=sys.stderr)
 
 
-def install() -> None:
+def install(dev: bool = False) -> None:
+    if sys.version_info < (3, 11):
+        sys.exit("Python 3.11 이상이 필요합니다.")
+    python = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        run([sys.executable, "-m", "venv", str(ROOT / ".venv")])
+    run([str(python), "-m", "pip", "install", "--disable-pip-version-check",
+         "--no-deps", "-e", str(ROOT / "modules" / "document")])
+    if dev:
+        run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "pytest"])
+        run(["npm", "install"], cwd=ROOT)
     if pi_version() != PI_VERSION:
         run(["npm", "install", "-g", f"@mariozechner/pi-coding-agent@{PI_VERSION}"])
     link_extension()
     models = AGENT_DIR / "models.json"
     if not models.exists():  # pi 0.73's ChatGPT model list predates the models a ChatGPT account serves now
         shutil.copy(ROOT / "config" / "models.json", models)
-    print(f"pi {pi_version()} 준비됨. 처음이면 pi 안에서 /login", file=sys.stderr)
+    print(f"pi {pi_version()} + 하네스·문서·Spec 준비됨. 처음이면 pi 안에서 /login", file=sys.stderr)
 
 
 def register(project: str, workdir: Path) -> None:
@@ -275,7 +287,9 @@ def main() -> None:
     if sub is None:
         return main_pi(argv)
     if sub == "install":
-        return install()
+        ap = argparse.ArgumentParser(prog="run.py install")
+        ap.add_argument("--dev", action="store_true", help="타입 검사와 Python 테스트 의존성도 설치")
+        return install(ap.parse_args(argv[1:]).dev)
     ap = argparse.ArgumentParser(prog=f"run.py {sub}")
     ap.add_argument("--project", required=sub in ("ingest", "build", "publish"), help="프로젝트 이름")
     if sub == "ingest":

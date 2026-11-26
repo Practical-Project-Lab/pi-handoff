@@ -1,11 +1,13 @@
 # pi-handoff
 
-[pi](https://github.com/badlogic/pi-mono) 코딩 에이전트 확장이다. 지시마다 그 작업 종류의 **하네스**(이 사용자가 그 일을 하는 단계 순서와 규칙)를 골라 pi가 그대로 따르게 한다. 맞는 하네스가 없으면 pi가 하네스를 작성하고, 작업이 끝나면 저장·분류한다.
+[pi](https://github.com/badlogic/pi-mono) 코딩 에이전트의 **하네스·문서·Spec 통합 플러그인**이다. 설치와 진입점은 하나이며, 팀의 문서 엔진과 Spec 절차도 이 저장소에 포함한다.
 
 ## 기능
 
 | 기능 | 내용 |
 |---|---|
+| 문서 작성 | 코드·Spec·테스트·Git 근거를 수집하고 Agent가 작성한 한국어 문서를 검사·저장한다 (`/doc`, `document_*`) |
+| Spec 조회·갱신 | 관련 요구·구현 상태를 조회하고, 사용자 발화 인용 검증과 사람 승인을 거친 수정안만 `spec/`에 반영한다 (`/spec`) |
 | 하네스 선택 | rag 서버 목록 + 로컬 목록에서 지시에 맞는 하네스를 고른다 |
 | 하네스 작성 | 맞는 하네스가 없으면 pi가 첫 도구 호출로 하네스(카테고리, 단계 제목, 규칙)를 작성한다 |
 | 적용 검사 | 하네스를 이 환경과 이 지시에 그대로 적용할 수 있는지 확인하고, 수정된 하네스를 출력한다 |
@@ -18,8 +20,8 @@
 
 ## 필요한 것
 
-- Node.js와 npm (pi 설치)
-- Python 3 (`run.py`)
+- Node.js 22 이상과 npm (pi 설치)
+- Python 3.11 이상과 venv/pip (문서·Spec 엔진 및 `run.py`)
 - Docker 또는 colima (프로젝트별 rag 서버)
 - 옆 디렉터리에 [rag_db](https://github.com/Practical-Project-Lab/rag_db) `dev` 브랜치 (`RAG_DB_SRC`로 위치 변경)
 - 하네스 일괄 생성(`build`, `publish`)과 `--scenario gir`에만: 옆 디렉터리의 [handoff](https://github.com/Practical-Project-Lab/handoff) `dev`와 `uv` (`HANDOFF_SRC`로 위치 변경)
@@ -33,9 +35,12 @@ python3 run.py install
 ```
 
 `install`이 하는 일:
-- pi 0.73.1을 `npm install -g @mariozechner/pi-coding-agent@0.73.1`로 설치한다.
+- pi 0.73.1을 `npm install -g @mariozechner/pi-coding-agent@0.73.1`로 설치한다(버전이 다를 때).
+- 이 저장소의 `.venv`를 만들고 내장 `modules/document` Python 엔진을 설치한다. Spec도 같은 Python을 쓴다.
 - `~/.pi/agent/extensions/pi-handoff`를 이 저장소의 `extension/`에 연결한다. 어느 폴더에서 `pi`를 켜도 확장이 로드된다.
 - `config/models.json`을 `~/.pi/agent/models.json`으로 복사한다(없을 때만).
+
+`document`와 `Spec` 저장소를 별도로 설치하거나 플러그인을 추가 로드하지 않는다. 팀원 플러그인을 이미 따로 로드했다면 중복 등록을 피하도록 그 로드를 제거하고 이 플러그인만 사용한다.
 
 처음 한 번 pi 안에서 `/login`으로 로그인한다.
 
@@ -64,12 +69,20 @@ python3 <pi-handoff>/run.py
 
 pi 안에서: `/harness status | list | show | approve auto | approve ask | dev on | dev off | off | on`
 
+문서·Spec 사용법과 저장 위치, 승인 조건은 [docs/integration.md](docs/integration.md). `--auto-approve`는 **하네스 적용에만** 해당하며 Spec 수정 승인에는 적용되지 않는다.
+
+- `/doc <기능 또는 파일>`: 코드 근거 수집 → Agent 문서 작성 → 검사·저장.
+- `/spec`: 팀 요구사항 조회·동기화·상태 확인. 반영에는 별도 사람 승인이 필요하다.
+- 등록되지 않은 프로젝트에서도 `pi`로 문서·Spec 기능을 쓸 수 있다. 하네스 RAG 연결은 `run.py`가 담당한다.
+
 ## 개발
 
 ```sh
-npm install
-npm run check   # 타입 검사
-npm test        # 목 rag 서버로 하는 테스트 (모델 호출 없음)
+python3 run.py install --dev
+npm run check
+npm test
+DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapters/pi/tests/*.test.mjs
+.venv/bin/python -m pytest modules/spec/tests -q
 ```
 
 코드 구조는 [docs/development.md](docs/development.md).

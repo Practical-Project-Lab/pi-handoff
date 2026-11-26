@@ -13,6 +13,10 @@
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | pi 설정 위치 (pi 규칙). 확장 연결, 폴더 등록, 로컬 저장소가 여기 있다 |
 | `RAG_DB_SRC` | `../rag_db` | `run.py`: rag 서버 이미지를 빌드할 소스 |
 | `HANDOFF_SRC` | `../handoff` | `run.py`: `build`, `publish`, `--scenario gir`에 쓰는 handoff 저장소 |
+| `DOCUMENT_AGENT_PYTHON` | 통합 저장소 `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) | 내장 문서 패키지를 설치한 Python |
+| `SPEC_PYTHON` | 위와 같은 `.venv` Python | 내장 Spec 스크립트를 실행할 Python |
+| `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID` | 없음 | 문서용 선택적 agentmem 이력. 세 값을 명시하며 하네스 RAG URL로 자동 연결하지 않음 |
+| `SPEC_DB_BACKEND`, `SPEC_DB_PATH`, `SPEC_DB_SCOPE` | `none`, 없음, 없음 | 선택적 호환 결정 SQLite DB. `mcp`는 미구현 |
 
 ## 프로젝트와 rag 서버
 
@@ -29,7 +33,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `install` | pi 0.73.1 설치, 확장 연결(`~/.pi/agent/extensions/pi-handoff` → `extension/`), `config/models.json` 복사 |
+| `install [--dev]` | pi 0.73.1 설치, 문서 엔진용 `.venv` 설치, 통합 확장 한 개 연결, `config/models.json` 복사. `--dev`는 TS·Python 테스트 의존성도 설치 |
 | (없음) | 프로젝트 rag 서버를 띄우고 폴더를 등록한 뒤 pi 실행. 기본 모델 `--provider openai-codex --model gpt-6-luna` |
 | `ingest --project P <파일>...` | claude-code·omp 세션 JSONL을 P의 에피소드 DB에 넣기 |
 | `build --project P` | P의 전체 세션으로 handoff가 하네스를 만들어 서버 하네스 디렉터리에 두기 |

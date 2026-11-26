@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "repo_root": "./repository",
+  "repo_id": "demo/orders",
+  "question": "create_order의 정상 흐름과 예외를 설명해 줘",
+  "snapshot": {"mode": "working_tree"},
+  "sources": [
+    {"path": "test_order.py", "source_type": "test"},
+    {"path": "SPEC.md", "source_type": "spec"}
+  ],
+  "history": {"mode": "none"},
+  "output_dir": "./outputs/order-auto-prepared"
+}

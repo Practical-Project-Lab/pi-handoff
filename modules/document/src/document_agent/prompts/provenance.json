@@ -1,0 +1,21 @@
+{
+  "version": "t3-release-4",
+  "reference_sha256": "143c2edb04ef206ac39f992f2569f8f1cc301d963b03bcaa805b51c9336a552b",
+  "active_sha256": "2953a01663cada64c24402abf8c3af25b50081ae5b6105f62dab82ab14323001",
+  "changes": [
+    {
+      "from": "MonoDreams/\ud30c\uc77c.cs:L\uc2dc\uc791-L\ub05d",
+      "to": "src/feature.py:L\uc2dc\uc791-L\ub05d",
+      "reason": "Use repository-neutral citation examples for single lines and line ranges."
+    },
+    {
+      "reason": "Preserve the original T3 structure while expanding concrete usage, change impact, test coverage and source relevance guidance."
+    },
+    {
+      "reason": "Keep the existing document structure and restrict prose to supported facts. Keep collection and execution diagnostics in result metadata."
+    },
+    {
+      "reason": "Lead with the current outcome, connect decisions to results and tests, and retain history only when it answers the task or affects the handoff."
+    }
+  ]
+}

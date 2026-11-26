@@ -1,0 +1,34 @@
+[
+  {
+    "name": "document_prepare",
+    "description": "사용자가 기능 문서나 인수인계 문서 작성·갱신을 요청할 때 사용합니다. 실제 코드와 지정한 근거를 공통 엔진으로 수집합니다. 반환 messages의 T3 지침과 SOURCE로 문서 전체를 작성한 뒤 document_complete를 호출하세요. 일반 질문·사용법 문의·미래 계획·작성 금지에는 호출하지 마세요. 서버는 모델을 호출하거나 대상 코드를 실행하지 않습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "feature": {"type": "string", "minLength": 1, "maxLength": 200},
+        "files": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1}},
+        "sources": {"type": "array", "maxItems": 50, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "source_type": {"type": "string", "enum": ["test", "spec", "api_spec", "convention", "execution"]}}, "required": ["path", "source_type"], "additionalProperties": false}},
+        "repo_id": {"type": "string", "minLength": 1, "maxLength": 200},
+        "snapshot_mode": {"type": "string", "enum": ["working_tree", "commit"]},
+        "revision": {"type": "string", "minLength": 1, "maxLength": 200},
+        "history_export": {"type": "string", "minLength": 1}
+      },
+      "required": ["question"],
+      "additionalProperties": false
+    },
+    "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+  },
+  {
+    "name": "document_complete",
+    "description": "document_prepare가 돌려준 messages와 SOURCE로 작성한 전체 Markdown을 전달하세요. 같은 공통 엔진이 원본 변경·목차·출처 경로·행을 검사하고 새 디렉터리에 문서와 근거를 저장합니다. session_id는 같은 서버에서 받은 값을 사용하세요. saved도 의미적 사실성 검증을 뜻하지 않으며 review=required를 사용자에게 알리세요. 기존 결과는 덮어쓰지 않습니다.",
+    "inputSchema": {"type": "object", "properties": {"session_id": {"type": "string", "minLength": 1}, "markdown": {"type": "string", "minLength": 1}, "model_id": {"type": "string", "minLength": 1, "maxLength": 200}}, "required": ["session_id", "markdown"], "additionalProperties": false},
+    "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+  },
+  {
+    "name": "document_discard",
+    "description": "작성 취소 또는 범위 변경 시 준비 중인 문서 session_id를 폐기합니다. 저장된 문서는 지우지 않습니다.",
+    "inputSchema": {"type": "object", "properties": {"session_id": {"type": "string", "minLength": 1}}, "required": ["session_id"], "additionalProperties": false},
+    "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+  }
+]

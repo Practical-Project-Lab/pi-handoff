@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "remote": {
+    "url": "https://github.com/roo-oliv/monodreams.git",
+    "ref": "7fabee00ec719da4bc1ed9e465e1d18d2d325e7e"
+  },
+  "repo_id": "roo-oliv/monodreams",
+  "feature": "CollisionRect",
+  "question": "CollisionRect의 충돌 판정 흐름과 예외, 수정 위치를 설명해 주세요.",
+  "target": {
+    "files": ["MonoDreams/Extensions/Monogame/CollisionRect.cs"]
+  },
+  "snapshot": {"mode": "commit"},
+  "sources": [],
+  "history": {"mode": "none"},
+  "output_dir": "outputs/monodreams-remote-prepared"
+}
