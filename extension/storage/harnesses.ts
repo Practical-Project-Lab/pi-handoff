@@ -121,11 +121,29 @@ export function malformed(h: unknown): string | undefined {
 	if ("category" in h && h.category !== undefined && typeof h.category !== "string") return "harness.category must be a string";
 	if (!isObj(h.project)) return "harness.project must be an object";
 	for (const k of ["procedure", "rules", "done_when", "evidence"]) if (!Array.isArray(h[k])) return `harness.${k} must be an array`;
-	for (const [i, p] of (h.procedure as unknown[]).entries())
-		if (!isObj(p) || !["step", "capability", "core", "support"].every((k) => k in p)) return `harness.procedure[${i}] needs step, capability, core, support`;
-	for (const [i, r] of (h.rules as unknown[]).entries())
-		if (!isObj(r) || !RULE_REQUIRED.every((k) => k in r) || !["prohibition", "requirement"].includes(r.kind as string))
-			return `harness.rules[${i}] needs ${RULE_REQUIRED.join(", ")} and kind prohibition | requirement`;
+	if (!(h.done_when as unknown[]).every((x) => typeof x === "string")) return "harness.done_when must be strings";
+	if (!(h.evidence as unknown[]).every((x) => typeof x === "string")) return "harness.evidence must be strings";
+	for (const [i, p] of (h.procedure as unknown[]).entries()) {
+		if (!isObj(p) || typeof p.step !== "string" || typeof p.capability !== "string" || typeof p.core !== "boolean" || typeof p.support !== "string")
+			return `harness.procedure[${i}] needs step, capability, support (strings) and core (boolean)`;
+		if (p.requires !== undefined && !(Array.isArray(p.requires) && p.requires.every((x) => typeof x === "string"))) return `harness.procedure[${i}].requires must be strings`;
+		if (p.binding !== undefined && !(isObj(p.binding) && typeof p.binding.kind === "string")) return `harness.procedure[${i}].binding needs kind`;
+	}
+	for (const [i, r] of (h.rules as unknown[]).entries()) {
+		const at = `harness.rules[${i}]`;
+		if (!isObj(r) || !RULE_REQUIRED.every((k) => k in r)) return `${at} needs ${RULE_REQUIRED.join(", ")}`;
+		if (typeof r.id !== "string" || typeof r.rule !== "string" || !["prohibition", "requirement"].includes(r.kind as string))
+			return `${at}: id and rule are strings, kind is prohibition | requirement`;
+		if (!Array.isArray(r.evidence) || !r.evidence.every((x) => typeof x === "string")) return `${at}.evidence must be strings`;
+		if (r.superseded_by !== null && typeof r.superseded_by !== "string") return `${at}.superseded_by must be a string or null`;
+		if (!Array.isArray(r.exceptions)) return `${at}.exceptions must be an array`;
+		for (const [j, e] of r.exceptions.entries()) {
+			if (!isObj(e) || typeof e.allow !== "string") return `${at}.exceptions[${j}] needs allow (string)`;
+			if (e.until !== undefined && e.until !== null && (typeof e.until !== "string" || (e.until !== "" && Number.isNaN(Date.parse(e.until)))))
+				return `${at}.exceptions[${j}].until must be a date-time, "" or null`; // "" = no deadline (handoff's convention)
+			if (e.ended !== undefined && typeof e.ended !== "boolean") return `${at}.exceptions[${j}].ended must be a boolean`;
+		}
+	}
 	return undefined;
 }
 
@@ -185,7 +203,20 @@ export class ProjectHarnesses {
 
 	get(ids: string[], now = new Date()): { harnesses: Harness[]; missing: string[] } {
 		const all = this.all();
-		return { harnesses: ids.flatMap((id) => (all.has(id) ? [resolveActivity(all.get(id)!, now)] : [])), missing: ids.filter((id) => !all.has(id)) };
+		const harnesses: Harness[] = [];
+		const missing: string[] = [];
+		for (const id of ids) {
+			const h = all.get(id);
+			try {
+				if (h) harnesses.push(resolveActivity(h, now));
+				else missing.push(id);
+			} catch (e) {
+				// checked on read already; one harness must still never fail the others
+				console.error(`[handoff] 하네스 ${id}를 건너뜀: ${(e as Error).message}`);
+				missing.push(id);
+			}
+		}
+		return { harnesses, missing };
 	}
 
 	publish(harness: Harness, uses: number, now = new Date()): PublishResult {

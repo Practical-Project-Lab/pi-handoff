@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -33,4 +33,14 @@ test("run.py's environment wins over the registry", () => {
 	} finally {
 		for (const k of ["HANDOFF_HARNESS_DIR", "HANDOFF_PROJECT", "HANDOFF_MEMORY_URL", "HANDOFF_MEMORY_SCOPE"]) delete process.env[k];
 	}
+});
+
+test("a separate git repository inside a registered folder is not that project", () => {
+	const w = mkdtempSync(join(tmpdir(), "handoff-w-"));
+	mkdirSync(join(w, "mono", "tools", "own", ".git"), { recursive: true });
+	mkdirSync(join(w, "mono", "src"), { recursive: true });
+	writeFileSync(join(agent, "pi-handoff.json"), JSON.stringify({ projects: { mono: { paths: [join(w, "mono")], harnesses: "/data/mono/harnesses" } } }));
+	assert.equal(serverFor(join(w, "mono", "src"))?.project, "mono");
+	assert.equal(serverFor(join(w, "mono", "tools", "own")), undefined);
+	assert.equal(serverFor(join(w, "mono", "tools", "own", "lib")), undefined);
 });
