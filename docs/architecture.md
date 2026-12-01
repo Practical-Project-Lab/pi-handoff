@@ -136,6 +136,6 @@ sequenceDiagram
     A->>U: 종료 출력
 ```
 
-`harness.publish`, `harness.record_run`, `harness.runs`는 rag_db에 정의만 있고 서버에는 아직 없다. 실제 서버에서는 실패를 출력하고 계속한다.
+`harness.publish`, `harness.record_run`, `harness.runs`는 rag_db dev(PR #18 이후)에 구현돼 있다. 그 이전 rag_db 서버에서는 실패를 출력하고 계속한다.
 
 문서의 선택적 agentmem 이력 API와 Spec의 SQLite 결정 조회는 하네스 RAG API와 다른 계약이다. 자동으로 같은 URL·DB에 연결하지 않는다. 문서·Spec의 기본 실행에는 외부 이력 서버가 필요 없다.

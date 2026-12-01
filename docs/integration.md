@@ -87,10 +87,10 @@ src/order.py의 주문 생성 흐름을 문서로 남겨줘.
 | 연결 | 기본값 | 주의 |
 |---|---|---|
 | 하네스 RAG | 프로젝트별 rag_db | `harness.list/get`, `/v1/search`, `/v1/episodes` |
-| 문서 이력 | 없음 | agentmem을 쓰려면 `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID`를 명시. `memory_search/episode/file` 계약이 필요 |
-| Spec 과거 결정 | `SPEC_DB_BACKEND=none` | 호환되는 결정 DB가 있을 때만 `sqlite`, `SPEC_DB_PATH`, `SPEC_DB_SCOPE` 지정. `history.ask` MCP는 미구현 |
+| 문서 이력 | 없음 | agentmem을 쓰려면 `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID`를 명시. `memory_status/search/episode/file` 계약. scope는 agentmem 프로젝트 이름 |
+| Spec 과거 결정 | `SPEC_DB_BACKEND=none` | `agentmem`(권장): `SPEC_DB_URL`, `SPEC_DB_SCOPE`. `memory_ask`가 판정·검증한 결정만 받고 없으면 비운다. `sqlite`: `SPEC_DB_PATH`, 검증 안 된 키워드 후보. 이력 서버 실패는 조회를 막지 않고 생략을 알린다 |
 
-같은 URL이나 DB라는 이유로 서로 다른 API를 연결하지 않는다. 기존 rag_db 코드는 수정하지 않았다. 하네스 서버의 `publish/record_run/runs`가 정의만 있는 제한도 그대로이며 실패를 출력한다.
+같은 URL이나 DB라는 이유로 서로 다른 API를 연결하지 않는다. 기존 rag_db 코드는 수정하지 않았다. 하네스 서버의 `publish/record_run/runs`는 rag_db PR #18부터 구현돼 있다. 그 이전 서버에서는 실패를 출력하고 계속한다.
 
 문서 엔진 시작 실패는 경고와 함께 해당 기능을 사용할 수 없다고 알리며 하네스·Spec 등록은 유지한다. 문서 준비·검사·통신 실패는 Pi의 도구 실패로 전달하고 성공으로 기록하지 않는다.
 

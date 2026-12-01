@@ -57,7 +57,7 @@ DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapte
 .venv/bin/python -m pytest modules/spec/tests -q
 ```
 
-- 테스트는 목 rag 서버(`tests/support/mock-rag.ts`)를 띄워 실제 HTTP로 호출한다. 목 서버는 rag_db에 구현된 `harness.list`·`harness.get`·`/v1/search`·`/v1/episodes/{id}`와 정의만 있는 `harness.publish`·`harness.record_run`·`harness.runs`를 구현한다.
+- 테스트는 목 rag 서버(`tests/support/mock-rag.ts`)를 띄워 실제 HTTP로 호출한다. 목 서버는 rag_db에 구현된 `harness.list`·`harness.get`·`/v1/search`·`/v1/episodes/{id}`와 `harness.publish`·`harness.record_run`·`harness.runs`를 구현한다.
 - 모델 호출이 필요한 판단(재분류)은 테스트에서 고정된 답으로 대신한다.
 - 확장 코드를 고치면 다음 `pi` 실행에 반영된다(`extension/`이 심볼릭 링크로 연결돼 있다).
 - Python 엔진과 통합 승인 테스트는 실제 Python 프로세스를 사용한다. 모델을 대역으로 쓰는 단위 테스트와 실제 Pi·모델 실행 검증은 구분한다.
