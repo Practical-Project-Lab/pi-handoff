@@ -15,8 +15,8 @@
 | `HANDOFF_SRC` | `../handoff` | `run.py`: `build`, `publish`, `--scenario gir`에 쓰는 handoff 저장소 |
 | `DOCUMENT_AGENT_PYTHON` | 통합 저장소 `.venv/bin/python` (Windows: `.venv/Scripts/python.exe`) | 내장 문서 패키지를 설치한 Python |
 | `SPEC_PYTHON` | 위와 같은 `.venv` Python | 내장 Spec 스크립트를 실행할 Python |
-| `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID` | 없음 | 문서용 선택적 agentmem 이력. 세 값을 명시하며 하네스 RAG URL로 자동 연결하지 않음 |
-| `SPEC_DB_BACKEND`, `SPEC_DB_PATH`, `SPEC_DB_SCOPE` | `none`, 없음, 없음 | 선택적 호환 결정 SQLite DB. `mcp`는 미구현 |
+| `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID` | 없음 | 문서용 선택적 agentmem 이력. 세 값을 명시하며 하네스 RAG URL로 자동 연결하지 않음. scope는 agentmem 프로젝트 이름(`memory_status.projects`)이며 없는 이름이면 `AGENTMEM_SCOPE_UNKNOWN` |
+| `SPEC_DB_BACKEND`, `SPEC_DB_URL`, `SPEC_DB_PATH`, `SPEC_DB_SCOPE` | `none`, 없음, 없음, 없음 | Spec 과거 결정. `agentmem`: agentmem MCP `memory_ask`(`SPEC_DB_URL`, 서버 LLM 필요, 확실한 결정만·없으면 비움). `sqlite`: 결정 DB 직접 읽기(`SPEC_DB_PATH`), 검증 안 된 키워드 후보 |
 
 ## 프로젝트와 rag 서버
 
