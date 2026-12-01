@@ -130,3 +130,19 @@ test("agentmem episodes of another project are never returned, by search or by i
 		server.close();
 	}
 });
+
+test("a harness with malformed rules or steps is skipped on read; fetching several never fails on one", () => {
+	const { root, store } = project();
+	const rule = { id: "r1", kind: "requirement", rule: "테스트 먼저", evidence: [], exceptions: [], superseded_by: null };
+	write(join(root, "harnesses"), "ok.json", harness("ok", { rules: [{ ...rule, exceptions: [{ allow: "문서만", until: "" }, { allow: "급할 때", until: "2026-11-20T00:00:00+09:00" }] }] as never }));
+	write(join(root, "harnesses"), "exc-object.json", harness("exc-object", { rules: [{ ...rule, exceptions: { allow: "x" } }] as never }));
+	write(join(root, "harnesses"), "exc-noallow.json", harness("exc-noallow", { rules: [{ ...rule, exceptions: [{ until: null }] }] as never }));
+	write(join(root, "harnesses"), "bad-until.json", harness("bad-until", { rules: [{ ...rule, exceptions: [{ allow: "x", until: "다음 주" }] }] as never }));
+	write(join(root, "harnesses"), "evidence-obj.json", harness("evidence-obj", { rules: [{ ...rule, evidence: {} }] as never }));
+	write(join(root, "harnesses"), "core-str.json", harness("core-str", { procedure: [{ step: "s", capability: "c", core: "yes", support: "1/1" }] as never }));
+	assert.deepEqual(store.list().map((s) => s.id), ["ok"]);
+	const got = store.get(["ok", "exc-object", "exc-noallow", "bad-until", "evidence-obj", "core-str"], new Date("2026-12-01T00:00:00Z"));
+	assert.deepEqual(got.harnesses.map((h) => h.id), ["ok"]);
+	assert.deepEqual(got.harnesses[0].rules[0].exceptions.map((e) => e.active), [true, false]);
+	assert.deepEqual(got.missing, ["exc-object", "exc-noallow", "bad-until", "evidence-obj", "core-str"]);
+});

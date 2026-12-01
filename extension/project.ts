@@ -43,7 +43,14 @@ function memoryOf(v: unknown): Memory | undefined {
 	return url && scope ? { url, scope } : undefined; // no scope: agentmem is not used (storage/rag.ts Memory)
 }
 
-/** The deepest registered folder that contains cwd. Entries from before harness files (only a rag server url) are skipped. */
+/** A git repository of its own between the registered folder (exclusive) and cwd (inclusive): not that project. */
+function separateRepo(cwd: string, root: string): boolean {
+	for (let d = cwd; d !== root && d.startsWith(root + sep); d = dirname(d)) if (existsSync(join(d, ".git"))) return true;
+	return false;
+}
+
+/** The deepest registered folder that contains cwd, unless a separate git repository lies in between. Entries from
+ * before harness files (only a rag server url) are skipped. */
 function registered(cwd: string): Entry | undefined {
 	const file = join(agentDir, "pi-handoff.json");
 	if (!existsSync(file)) return undefined;
@@ -54,7 +61,7 @@ function registered(cwd: string): Entry | undefined {
 		const harnessDir = entry && str(entry.harnesses);
 		if (!harnessDir || !Array.isArray(entry.paths)) continue;
 		for (const path of entry.paths) {
-			if (typeof path !== "string" || (cwd !== path && !cwd.startsWith(path + sep))) continue;
+			if (typeof path !== "string" || (cwd !== path && !cwd.startsWith(path + sep)) || separateRepo(cwd, path)) continue;
 			if (!best || path.length > best.root.length) best = { project, root: path, harnessDir, stateDir: str(entry.state), memory: memoryOf(entry.memory) };
 		}
 	}
