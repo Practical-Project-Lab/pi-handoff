@@ -78,7 +78,13 @@ function readHarnesses(dir: string): Map<string, Harness> {
 			console.error(`[handoff] 하네스 파일을 건너뜀 ${file}: ${(e as Error).message}`);
 			continue;
 		}
-		if (isObj(h) && h.format === FORMAT && h.status === "approved" && typeof h.id === "string") out.set(h.id, h as unknown as Harness);
+		if (!isObj(h) || h.format !== FORMAT || h.status !== "approved") continue;
+		const bad = malformed(h);
+		if (bad) {
+			console.error(`[handoff] 하네스 파일을 건너뜀 ${file}: ${bad}`); // one broken file must not hide the others
+			continue;
+		}
+		out.set(h.id as string, h as unknown as Harness);
 	}
 	return out;
 }
@@ -102,13 +108,14 @@ export function resolveActivity(h: Harness, now: Date): Harness {
 	return copy;
 }
 
-/** Why `h` cannot be published, or undefined. */
-export function invalidHarness(h: unknown): string | undefined {
+/** What is wrong with the shape of `h` (any scope or status), or undefined. Files that fail it are not served. */
+export function malformed(h: unknown): string | undefined {
 	if (!isObj(h)) return "harness must be an object";
 	for (const k of HARNESS_REQUIRED) if (!(k in h)) return `harness.${k} is required`;
 	if (h.format !== FORMAT) return `harness.format must be ${FORMAT}`;
 	if (typeof h.id !== "string" || !SAFE_ID.test(h.id)) return "harness.id: letters, digits, . _ - (max 128)";
-	if (h.status !== "approved" || h.scope !== "task") return "only an approved task harness can be published";
+	if (h.scope !== "task" && h.scope !== "global") return "harness.scope must be task | global";
+	if (h.status !== "approved" && h.status !== "draft") return "harness.status must be approved | draft";
 	if (!Number.isInteger(h.version) || (h.version as number) < 1) return "harness.version must be an integer >= 1";
 	for (const k of ["name", "trigger"]) if (typeof h[k] !== "string" || !(h[k] as string).trim()) return `harness.${k} must be a non-empty string`;
 	if ("category" in h && h.category !== undefined && typeof h.category !== "string") return "harness.category must be a string";
@@ -119,6 +126,14 @@ export function invalidHarness(h: unknown): string | undefined {
 	for (const [i, r] of (h.rules as unknown[]).entries())
 		if (!isObj(r) || !RULE_REQUIRED.every((k) => k in r) || !["prohibition", "requirement"].includes(r.kind as string))
 			return `harness.rules[${i}] needs ${RULE_REQUIRED.join(", ")} and kind prohibition | requirement`;
+	return undefined;
+}
+
+/** Why `h` cannot be published, or undefined. */
+export function invalidHarness(h: unknown): string | undefined {
+	const bad = malformed(h);
+	if (bad) return bad;
+	if ((h as Record<string, unknown>).status !== "approved" || (h as Record<string, unknown>).scope !== "task") return "only an approved task harness can be published";
 	return undefined;
 }
 

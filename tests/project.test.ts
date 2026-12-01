@@ -13,7 +13,7 @@ const { serverFor } = await import("../extension/project.ts");
 writeFileSync(join(agent, "pi-handoff.json"), JSON.stringify({ projects: {
 	app: { paths: ["/w/app"], harnesses: "/data/app/harnesses", memory: { url: "http://127.0.0.1:8765", scope: "team/app" } },
 	old: { paths: ["/w/old"], url: "http://127.0.0.1:5555/mcp" }, // registered before harness files: skipped
-	nested: { paths: ["/w/app/sub"], harnesses: "/data/nested/harnesses" },
+	nested: { paths: ["/w/app/sub"], harnesses: "/data/nested/harnesses", memory: { url: "http://127.0.0.1:8765" } }, // no scope: agentmem not used
 } }));
 
 test("a registered folder (the deepest one) gives the harness dir, its state dir and agentmem", () => {

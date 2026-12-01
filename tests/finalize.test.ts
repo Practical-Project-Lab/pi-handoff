@@ -103,7 +103,7 @@ test("a harness pi authored and did not change is saved in the category it chose
 test("a step added during the run → classified again; a lasting change updates the harness (rag one: same id, next version, locally)", async () => {
 	const x = setup();
 	mock.harnesses.set("c-dl", dl());
-	mock.episodes.push({ episode_id: "s#1", source: { agent: "omp" }, messages: { L1: { request: "학습 전에 항상 커밋해" }, L3: { items: [] } } });
+	mock.episodes.push({ episode_id: "s#1", project: { repo_id: mock.scope }, source: { agent: "omp" }, messages: { L1: { request: "학습 전에 항상 커밋해" }, L3: { items: [] } } });
 	let seen = "";
 	const u = run(dl(), (todo) => todo.update("add", { text: "실험 전 커밋", after: 2, kind: "커밋" }, "c-dl"));
 	assert.equal(isModified(u), true);

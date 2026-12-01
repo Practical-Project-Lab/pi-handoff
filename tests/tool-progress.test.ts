@@ -31,3 +31,18 @@ test("past Pi episodes expose document/spec work as procedure stages rather than
 		{ tool: "spec_status", input: {} },
 	]), ["코드 읽기", "문서 갱신", "결과 확인"]);
 });
+
+test("tool calls are counted on the TODO in user mode too, not only when the developer panel is on", async () => {
+	const { registerProgressHooks } = await import("../extension/hooks/progress.ts");
+	const counted: Record<string, number> = {};
+	for (const dev of [undefined, { toolCall: () => {}, stage: () => {} }]) {
+		const handlers: Record<string, (event: unknown) => Promise<unknown>> = {};
+		const todo = new HarnessTodo([]);
+		todo.addHarness("a", "기능 작업", [{ step: "코드 읽기", kind: "코드 읽기", core: true, capability: "read", support: "1/1" }]);
+		const s = { pi: { on: (name: string, fn: (event: unknown) => Promise<unknown>) => (handlers[name] = fn) }, current: { awaiting: false, todo }, dev, callsSinceUpdate: 0 };
+		registerProgressHooks(s as never);
+		await handlers.tool_call({ toolName: "read", input: { path: "src/a.py" } });
+		counted[dev ? "dev" : "user"] = todo.items[0].runs;
+	}
+	assert.deepEqual(counted, { user: 1, dev: 1 });
+});
