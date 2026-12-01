@@ -109,6 +109,8 @@ does not advance its watermark. Scratch files live in `.spec_work/<session-hash>
 Paths escaping `spec/` and symlinks are rejected.
 
 Runtime uses the unified repository's `.venv` Python (override `SPEC_PYTHON`) in
-isolated `-I` mode, never project `PYTHONPATH`. Optional decision history remains
-`SPEC_DB_BACKEND=none|sqlite`; `mcp` is explicitly unsupported and is not harness
-RAG. Surface extraction supports Python, JavaScript and TypeScript, not Java.
+isolated `-I` mode, never project `PYTHONPATH`. Optional decision history is
+`SPEC_DB_BACKEND=none|agentmem|sqlite`: `agentmem` asks the agentmem server's
+`memory_ask` over MCP (`SPEC_DB_URL`, `SPEC_DB_SCOPE`) and returns nothing when no
+decision is verified; `sqlite` reads a decision DB directly (`SPEC_DB_PATH`) and
+returns unverified keyword candidates. Neither is harness RAG. Surface extraction supports Python, JavaScript and TypeScript, not Java.

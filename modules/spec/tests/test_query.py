@@ -78,10 +78,54 @@ def test_db_off_by_default(monkeypatch):
     assert A.past_decisions('아무거나') == []
 
 
-def test_mcp_backend_not_implemented():
+def test_agentmem_backend_needs_url(monkeypatch):
     import pytest
-    with pytest.raises(NotImplementedError):
-        A.past_decisions('x', backend='mcp')
+    monkeypatch.delenv('SPEC_DB_URL', raising=False)
+    with pytest.raises(A.HistoryError):
+        A.past_decisions('x', backend='agentmem')
+
+
+def _agentmem_server(reply):
+    """local MCP endpoint answering tools/call memory_ask with `reply`; returns (url, received requests, server)"""
+    import http.server, json as J, threading
+    got = []
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = J.loads(self.rfile.read(int(self.headers['Content-Length']))); got.append(body)
+            out = J.dumps({'jsonrpc': '2.0', 'id': body['id'], 'result': {'content': [{'type': 'text', 'text': J.dumps(reply)}]}}).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out)
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f'http://127.0.0.1:{srv.server_port}/mcp', got, srv
+
+
+def test_agentmem_backend_maps_answer_and_keeps_not_found_empty():
+    dec = {'id': 'D-2', 'text': '버튼 반짝임은 0.3초', 'status': 'active', 'decided_at': '2026-01-02',
+           'why': {'reason': '길면 거슬린다', 'rejected': []}, 'evidence': {'session_id': 's', 'msg_seq': 2, 'quote': 'q', 'episode_id': 's#1'},
+           'chain': [{'id': 'D-1', 'text': '0.5초', 'decided_at': '2026-01-01'}, {'id': 'D-2', 'text': '0.3초', 'decided_at': '2026-01-02'}],
+           'conflicts': []}
+    url, got, srv = _agentmem_server({'status': 'found', 'answer': dec, 'alternatives': []})
+    try:
+        out = A.past_decisions('버튼 반짝임 시간', ['ui/button.ts'], backend='agentmem', db_path=url, scope='app')
+    finally: srv.shutdown()
+    args = got[0]['params']['arguments']
+    assert got[0]['params']['name'] == 'memory_ask' and args['scope'] == 'app' and 'ui/button.ts' in args['purpose']
+    assert [d['id'] for d in out] == ['D-2'] and out[0]['reason'] == '길면 거슬린다' and out[0]['unverified'] is False
+    assert [(h['id'], h['status']) for h in out[0]['history']] == [('D-1', 'superseded'), ('D-2', 'active')]
+    assert out[0]['cite']['episode_id'] == 's#1'
+    for status in ('not_found', 'partial_only'):
+        url, _, srv = _agentmem_server({'status': status, 'answer': None, 'alternatives': [], 'partial_candidates': [dec]})
+        try: assert A.past_decisions('관련 없는 질문', backend='agentmem', db_path=url) == []
+        finally: srv.shutdown()
+
+
+def test_agentmem_backend_error_is_history_error():
+    import pytest
+    url, _, srv = _agentmem_server({'error': {'code': 'INVALID_ARGUMENT', 'message': 'unknown scope'}})
+    try:
+        with pytest.raises(A.HistoryError):
+            A.past_decisions('x', backend='agentmem', db_path=url, scope='nope')
+    finally: srv.shutdown()
 
 
 def test_sqlite_backend_normalizes_and_follows_chain(tmp_path):
@@ -98,8 +142,19 @@ def test_sqlite_backend_normalizes_and_follows_chain(tmp_path):
     d = out[0]
     assert d['reason'] == '길면 거슬린다' and d['reason_missing'] is False
     assert [h['id'] for h in d['history']] == ['D-1', 'D-2']
+    assert d['unverified'] is True                                # 키워드 후보: 판정 없음
 
 
 def test_keywords_handle_short_korean_and_particles():
     kws = A._keywords('충돌 판정이 튀는 문제 TransformCollisionDetectionSystem.cs')
     assert '충돌' in kws and '판정' in kws and 'TransformCollisionDetectionSystem' in kws and '문제' not in kws
+
+
+def test_bridge_query_survives_history_failure(tmp_path, monkeypatch):
+    import runpy
+    from pathlib import Path
+    bridge = runpy.run_path(str(Path(__file__).resolve().parents[3] / 'extension' / 'spec' / 'bridge.py'))
+    (tmp_path / 'spec').mkdir()
+    monkeypatch.setenv('SPEC_DB_BACKEND', 'agentmem'); monkeypatch.delenv('SPEC_DB_URL', raising=False)
+    out = bridge['main']({'op': 'query', 'cwd': str(tmp_path), 'instruction': '버튼 반짝임', 'files': []})
+    assert out['decisions'] is None and '과거 결정 조회 생략' in out['markdown'] and out['decisionsError']

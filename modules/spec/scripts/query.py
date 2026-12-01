@@ -82,6 +82,8 @@ def render(res: dict, decisions: list[dict] | None) -> str:
     if decisions is not None:
         out += ["", "## 과거 결정 (팀 DB)"]
         if not decisions: out.append("- 없음")
+        elif any(d.get("unverified") for d in decisions):
+            out.append("- 키워드가 겹친 **검증 안 된 후보**다. 관련 없을 수 있으니 이 작업과 맞는지 확인한 뒤에만 근거로 쓴다.")
         for d in decisions:
             hist = " → ".join(x["id"] for x in d["history"]) if len(d["history"]) > 1 else ""
             why = f" — 이유: {d['reason'][:80]}" if d.get("reason") else " — (이유 기록 없음)"
@@ -94,13 +96,14 @@ def main(argv=None):
     ap.add_argument("instruction"); ap.add_argument("--spec", required=True)
     ap.add_argument("--files", nargs="*", default=[]); ap.add_argument("--k", type=int, default=8)
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--db", choices=["none", "sqlite", "mcp"]); ap.add_argument("--db-path"); ap.add_argument("--db-scope")
+    ap.add_argument("--db", choices=["none", "agentmem", "sqlite", "mcp"]); ap.add_argument("--db-path", help="sqlite 파일 또는 agentmem MCP 주소")
+    ap.add_argument("--db-scope")
     a = ap.parse_args(argv)
     res = search(a.spec, a.instruction, a.files, a.k)
     decisions = None
     if a.db and a.db != "none":
         try: decisions = db_adapter.past_decisions(a.instruction, a.files, 5, a.db, a.db_path, a.db_scope)
-        except (NotImplementedError, FileNotFoundError) as e:
+        except (db_adapter.HistoryError, FileNotFoundError) as e:
             print(f"과거 결정 조회 생략: {e}", file=sys.stderr)
     if a.json: print(json.dumps({**res, "decisions": decisions}, ensure_ascii=False, indent=1))
     else: print(render(res, decisions))

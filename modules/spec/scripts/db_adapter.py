@@ -10,18 +10,24 @@ history.ask 응답 모양이 v0.1 → v0.2에서 이미 바뀌었으므로(인�
   - history: 대체 이력(오래된 것 → 현재). id는 현재 결정
 
 백엔드:
-  none   (기본) 아무것도 돌려주지 않는다. DB가 없어도 skill은 돈다
-  sqlite DB 프로토타입의 SQLite를 읽기 전용으로 직접 읽는다 (FTS5 trigram + 대체 체인). 개발용 임시 경로 —
-         인계 문서 방법 C. DB 파일이 .gitignore라 배포 경로가 없다
-  mcp    history.ask (MCP v0.2). 서버 본체가 아직 없어서 호출하면 NotImplementedError
+  none     (기본) 아무것도 돌려주지 않는다. DB가 없어도 skill은 돈다
+  agentmem agentmem 서버의 MCP `memory_ask` (mcp도 같은 뜻). 검색한 후보를 서버 모델이 판정·검증하고, 확실한 결정이
+           없으면 빈 목록(not_found)을 돌려준다. 관련 없는 질문에 결정을 붙이지 않는다. 서버에 LLM이 켜져 있어야 한다
+  sqlite   결정 DB(SQLite)를 읽기 전용으로 직접 읽는 키워드 검색. 판정이 없어 항상 후보를 돌려주므로 결과는
+           "검증 안 된 후보"(unverified=True)다. DB 구조에 직접 기대므로 agentmem DB가 바뀌면 깨질 수 있다
 
-설정: 환경 변수 SPEC_DB_BACKEND=none|sqlite|mcp, SPEC_DB_PATH=<sqlite 파일>, SPEC_DB_SCOPE=<프로젝트 이름(선택)>
+설정: 환경 변수 SPEC_DB_BACKEND=none|agentmem|sqlite, SPEC_DB_URL=<agentmem MCP 주소, 예: http://127.0.0.1:8765/mcp>,
+      SPEC_DB_PATH=<sqlite 파일>, SPEC_DB_SCOPE=<프로젝트 이름(agentmem memory_status.projects; 여러 프로젝트면 필수)>
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
+from urllib.request import ProxyHandler, Request, build_opener
+
+PROTOCOL_VERSION = "2026-07-28"   # agentmem MCP (stateless HTTP)
 
 
 def past_decisions(question: str, files: list[str] | None = None, k: int = 5, backend: str | None = None,
@@ -30,9 +36,58 @@ def past_decisions(question: str, files: list[str] | None = None, k: int = 5, ba
     if backend == "none": return []
     if backend == "sqlite":
         return _sqlite(question, files or [], k, db_path or os.environ.get("SPEC_DB_PATH"), scope or os.environ.get("SPEC_DB_SCOPE"))
-    if backend == "mcp":
-        raise NotImplementedError("history.ask MCP 서버가 아직 없습니다 (rag_db MCP v0.2는 명세만 있음). SPEC_DB_BACKEND=sqlite 또는 none을 쓰세요.")
+    if backend in ("agentmem", "mcp"):
+        return _agentmem(question, files or [], k, db_path or os.environ.get("SPEC_DB_URL"), scope or os.environ.get("SPEC_DB_SCOPE"))
     raise ValueError(f"알 수 없는 DB 백엔드: {backend}")
+
+
+# ---------------------------------------------------------------- agentmem (MCP memory_ask)
+class HistoryError(RuntimeError):
+    """agentmem 연결·응답 실패. 호출하는 쪽은 과거 결정 없이 계속한다"""
+
+
+def _mcp_call(url: str, name: str, arguments: dict, timeout: float = 90) -> dict:
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "_meta": {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION}, "name": name, "arguments": arguments}}
+    req = Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                  headers={"Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with build_opener(ProxyHandler({})).open(req, timeout=timeout) as r:
+            msg = json.loads(r.read(4_000_000).decode("utf-8"))
+    except Exception as e:
+        raise HistoryError(f"agentmem 연결 실패: {type(e).__name__}") from None
+    if not isinstance(msg, dict) or "error" in msg or not isinstance(msg.get("result"), dict):
+        raise HistoryError("agentmem 응답 오류: " + str((msg or {}).get("error", {}).get("message", "형식"))[:200])
+    res = msg["result"]; data = res.get("structuredContent")
+    if data is None:
+        texts = [b.get("text") for b in res.get("content", []) if isinstance(b, dict) and b.get("type") == "text"]
+        data = json.loads(texts[0]) if len(texts) == 1 else None
+    if not isinstance(data, dict): raise HistoryError("agentmem 응답 형식 오류")
+    if res.get("isError") or data.get("error"):
+        raise HistoryError("agentmem 도구 오류: " + str(data.get("error", {}).get("message", ""))[:200])
+    return data
+
+
+def _agentmem(question: str, files: list[str], k: int, url: str | None, scope: str | None) -> list[dict]:
+    if not url: raise HistoryError("SPEC_DB_URL(agentmem MCP 주소)이 없습니다")
+    args = {"question": question}
+    if files: args["purpose"] = "작업 파일: " + ", ".join(files[:10])
+    if scope: args["scope"] = scope
+    data = _mcp_call(url, "memory_ask", args)
+    if data.get("status") not in ("found", "multiple"): return []      # not_found / partial_only: 답이 아님
+    out = []
+    for d in ([data.get("answer")] + list(data.get("alternatives") or []))[:k]:
+        if not isinstance(d, dict) or not d.get("id"): continue
+        why, ev = d.get("why") or {}, d.get("evidence") or {}
+        reason = (why.get("reason") or "").strip() or None
+        out.append({"id": d["id"], "text": d.get("text", ""), "decided_at": d.get("decided_at"), "status": d.get("status") or "active",
+                    "reason": reason, "reason_missing": reason is None,
+                    "history": [{"id": c.get("id"), "text": c.get("text"), "status": "superseded" if i < len(d.get("chain") or []) - 1 else (d.get("status") or "active"),
+                                 "decided_at": c.get("decided_at")} for i, c in enumerate(d.get("chain") or [])],
+                    "verified": bool(ev.get("quote")), "unverified": False,
+                    "cite": {"session_id": ev.get("session_id"), "seq": ev.get("msg_seq"), "episode_id": ev.get("episode_id")},
+                    "conflicts": d.get("conflicts") or [], "source": "agentmem"})
+    return out
 
 
 # ---------------------------------------------------------------- sqlite (DB 프로토타입 직접 읽기)
@@ -107,7 +162,7 @@ def _sqlite(question: str, files: list[str], k: int, path: str | None, scope: st
             if r: hist.append({"id": r[0], "text": r[1], "status": r[2], "decided_at": r[3]})
         reason = (d[4] or "").strip() or None
         out.append({"id": d[0], "text": d[1], "decided_at": d[2], "status": d[3], "reason": reason, "reason_missing": reason is None,
-                    "history": hist, "verified": bool(d[5]), "cite": {"session_id": d[6], "seq": d[7]}, "source": "sqlite"})
+                    "history": hist, "verified": bool(d[5]), "unverified": True, "cite": {"session_id": d[6], "seq": d[7]}, "source": "sqlite"})
         if len(out) >= k: break
     con.close()
     return out
