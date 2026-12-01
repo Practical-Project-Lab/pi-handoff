@@ -81,8 +81,13 @@ def main(request):
         return {'ready': True}
     if op == 'query':
         result = Q.search(spec, request.get('instruction', ''), request.get('files', []))
-        decisions = db_adapter.past_decisions(request.get('instruction', ''), request.get('files', []))
-        return {'result': result, 'decisions': decisions, 'markdown': Q.render(result, decisions)}
+        try:
+            decisions, note = db_adapter.past_decisions(request.get('instruction', ''), request.get('files', [])), None
+        except (db_adapter.HistoryError, FileNotFoundError) as error:
+            # history is optional: the Spec query still answers, and says the decisions were not looked up
+            decisions, note = None, f'과거 결정 조회 생략: {error}'
+        markdown = Q.render(result, decisions) + (f'\n\n{note}' if note else '')
+        return {'result': result, 'decisions': decisions, 'decisionsError': note, 'markdown': markdown}
     if op == 'status' and not spec_files:
         return {'markdown': 'No specs: no Spec Markdown files.', 'summary': {}}
     if op == 'surface':

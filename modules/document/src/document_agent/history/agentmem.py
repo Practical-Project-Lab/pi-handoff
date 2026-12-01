@@ -40,7 +40,7 @@ class Transport:
         self.endpoint, self.limits, self.timeout, self.sequence = endpoint, limits, timeout, 0
 
     def call(self, name, arguments):
-        require(name in {"memory_search", "memory_episode", "memory_file"}, "AGENTMEM_TOOL_FORBIDDEN")
+        require(name in {"memory_status", "memory_search", "memory_episode", "memory_file"}, "AGENTMEM_TOOL_FORBIDDEN")
         self.sequence += 1
         body = {"jsonrpc": "2.0", "id": self.sequence, "method": "tools/call", "params": {
             "_meta": {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION}, "name": name, "arguments": arguments}}
@@ -73,6 +73,42 @@ class Transport:
             raise DocumentError("AGENTMEM_CONNECTION_ERROR", "agentmem 연결 또는 응답 처리에 실패했습니다.") from None
 
 
+def scope_store(call, scope, history, packet):
+    """True when agentmem keeps `scope` in a store of its own (layout per_project): every record it returns for that scope
+    belongs to the project. A scope agentmem does not know stops here instead of searching nothing."""
+    try:
+        status = call("memory_status", {})
+    except DocumentError as error:
+        if error.code not in {"AGENTMEM_TOOL_ERROR", "AGENTMEM_RPC_ERROR"}:   # older server: no status, keep the strict rule
+            raise
+        status = {}
+    projects = status.get("projects") if status.get("layout") == "per_project" else None
+    if isinstance(projects, dict):
+        if scope not in projects:
+            names = ", ".join(sorted(str(name) for name in projects)[:20]) or "(없음)"
+            raise DocumentError("AGENTMEM_SCOPE_UNKNOWN", f"agentmem에 '{scope}' 프로젝트가 없습니다. 사용할 수 있는 scope: {names}")
+        history["scope_isolation"] = "project_store"
+        return True
+    history["scope_isolation"] = "unverified"
+    packet.gaps.append({"code": "AGENTMEM_SCOPE_NOT_ISOLATED"})
+    return False
+
+
+def fetch_episode(call, eid, page_size):
+    """the episode with as much detail as fits the response limit: L1+L2+L3, then without L2, then L1 only.
+    Returns (arguments used, episode or None, omitted parts)."""
+    for detail, omitted in ((["L1", "L2", "L3"], []), (["L1", "L3"], ["L2"]), (["L1"], ["L2", "L3"])):
+        args = {"episode_id": eid, "detail": detail}
+        if "L3" in detail:
+            args.update(l3_offset=0, l3_limit=page_size)
+        try:
+            return args, call("memory_episode", args), omitted
+        except DocumentError as error:
+            if error.code != "HISTORY_TOO_LARGE":
+                raise
+    return None, None, ["L1", "L2", "L3"]
+
+
 def load_agentmem(request, packet, limits=Limits(), *, transport=None, max_pages=20, page_size=50):
     scope = request.history_config.get("scope")
     require(isinstance(scope, str) and bool(scope.strip()) and bool(request.repo_id), "AGENTMEM_SCOPE_REQUIRED")
@@ -93,6 +129,7 @@ def load_agentmem(request, packet, limits=Limits(), *, transport=None, max_pages
     packet.history = history
     packet.gaps.extend({"code": code} for code in ["HISTORICAL_RECORDS_NOT_CURRENT_VERIFICATION",
                        "AGENTMEM_FILE_SEARCH_MAY_OMIT_UNMODIFIED_DISCUSSIONS", "AGENTMEM_SUMMARIES_NOT_RAW_TRANSCRIPTS"])
+    isolated = scope_store(call, scope, history, packet)
     searched = call("memory_search", {"query": request.feature + "\n" + request.question,
                                                 "scope": scope, "files": packet.target_files, "limit": 5})
     hits = searched.get("results")
@@ -135,14 +172,22 @@ def load_agentmem(request, packet, limits=Limits(), *, transport=None, max_pages
         require(isinstance(eid, str) and eid and eid not in seen and isinstance(session, str) and session, "AGENTMEM_EPISODE_INVALID")
         require(project_scope(summary) == scope, "HISTORY_SCOPE_MISMATCH")
         seen.add(eid)
-        args = {"episode_id": eid, "detail": ["L1", "L2", "L3"], "l3_offset": 0, "l3_limit": page_size}
-        episode = call("memory_episode", args)
+        args, episode, omitted = fetch_episode(call, eid, page_size)
+        if episode is None:
+            packet.gaps.append({"code": "AGENTMEM_EPISODE_TOO_LARGE", "episode_id": eid})
+            history["episodes"].append({"episode_id": eid, "records_received": 0, "records_total": None, "pages": 0,
+                                        "pages_complete": False, "omitted": ["L1", "L2", "L3"]})
+            continue
         require(episode.get("episode_id") == eid and episode.get("session_id") == session and project_scope(episode) == scope,
                 "HISTORY_SCOPE_MISMATCH")
         messages = episode.get("messages", {})
         require(isinstance(messages, dict), "AGENTMEM_EPISODE_INVALID")
-        l1, l2, l3 = messages.get("L1"), messages.get("L2"), messages.get("L3")
+        l1 = messages.get("L1")
+        l2 = [] if "L2" in omitted else messages.get("L2")
+        l3 = {"offset": 0, "total": 0, "items": []} if "L3" in omitted else messages.get("L3")
         require(isinstance(l1, dict) and isinstance(l2, list) and isinstance(l3, dict), "AGENTMEM_EPISODE_INVALID")
+        for part in omitted:
+            packet.gaps.append({"code": f"AGENTMEM_{part}_TOO_LARGE", "episode_id": eid})
         for field in ("request", "summary", "final_reply", "decisions"):
             kind = "decision" if field == "decisions" else "conversation"
             add(kind, l1.get(field), episode, "/messages/L1/" + field, args=args,
@@ -170,15 +215,21 @@ def load_agentmem(request, packet, limits=Limits(), *, transport=None, max_pages
             if offset == total or pages >= max_pages or used_bytes >= limits.history_bytes or used_items >= limits.history_items:
                 break
             args = {"episode_id": eid, "detail": ["L3"], "l3_offset": offset, "l3_limit": page_size}
-            page = call("memory_episode", args)
+            try:
+                page = call("memory_episode", args)
+            except DocumentError as error:
+                if error.code != "HISTORY_TOO_LARGE":
+                    raise
+                packet.gaps.append({"code": "AGENTMEM_L3_PAGE_TOO_LARGE", "episode_id": eid, "offset": offset})
+                break
             require(page.get("episode_id") == eid and page.get("session_id") == session and project_scope(page) == scope,
                     "HISTORY_SCOPE_MISMATCH")
             episode = page
             page_messages = page.get("messages")
             require(isinstance(page_messages, dict) and isinstance(page_messages.get("L3"), dict), "AGENTMEM_EPISODE_INVALID")
             l3 = page_messages["L3"]
-        history["episodes"].append({"episode_id": eid, "records_received": offset, "records_total": total, "pages": pages,
-                                    "pages_complete": offset == total})
+        history["episodes"].append({"episode_id": eid, "records_received": offset, "records_total": None if "L3" in omitted else total,
+                                    "pages": pages, "pages_complete": offset == total and "L3" not in omitted, "omitted": omitted})
         if offset < total:
             packet.gaps.append({"code": "AGENTMEM_PAGE_LIMIT", "episode_id": eid, "received": offset, "total": total})
     for file in packet.target_files:
@@ -194,13 +245,15 @@ def load_agentmem(request, packet, limits=Limits(), *, transport=None, max_pages
         require(result.get("file") == file and isinstance(decisions, list))
         rejected = 0
         for index, decision in enumerate(decisions[:20]):
-            matches = known_decisions.get(decision.get("id"), []) if isinstance(decision, dict) else []
-            matched = next((ep for text, ep in matches if text == decision.get("text")), None)
-            if matched is None:
+            require(isinstance(decision, dict) and isinstance(decision.get("id"), str) and isinstance(decision.get("text"), str))
+            matches = known_decisions.get(decision["id"], [])
+            matched = next((ep for text, ep in matches if text == decision["text"]), None)
+            if matched is None and not isolated:
                 rejected += 1
                 continue
             add("decision", decision, result, f"/decisions/{index}", call="memory_file", args=args,
-                metadata={"record_kind": "decision_context", "related_episode_id": matched.get("episode_id"),
+                metadata={"record_kind": "decision_context", "related_episode_id": matched.get("episode_id") if matched else None,
+                          "scope_basis": "matched_episode" if matched else "agentmem_project_store",
                           "reason_is_stored_explanation_not_quote": True})
         history["files"].append({"path": file, "decisions_received": len(decisions), "scope_unresolved": rejected,
                                   "limit_reached": len(decisions) >= 20})

@@ -4,9 +4,9 @@
  *   MCP POST /mcp (stateless JSON-RPC, protocol 2026-07-28; rag_db api/HARNESS.md)
  *     harness.list        {project?}              -> {harnesses: Summary[]}                    (rag_db: implemented)
  *     harness.get         {ids}                   -> {harnesses: Harness[], missing: string[]} (rag_db: implemented)
- *     harness.publish     {harness, uses}         -> PublishResult                             (rag_db: defined only)
- *     harness.record_run  {run}                   -> {id}                                      (rag_db: defined only)
- *     harness.runs        {harness_id, limit?}    -> {runs: RunRecord[]}                       (rag_db: defined only)
+ *     harness.publish     {harness, uses}         -> PublishResult                             (rag_db: implemented)
+ *     harness.record_run  {run}                   -> {id}                                      (rag_db: implemented)
+ *     harness.runs        {harness_id, limit?}    -> {runs: RunRecord[]}                       (rag_db: implemented)
  *   REST POST /v1/search, GET /v1/episodes/{id}  -> past episodes                               (rag_db: implemented)
  *
  * The server may delete any harness at any time: a listed id can come back in `missing`, and the agent never relies

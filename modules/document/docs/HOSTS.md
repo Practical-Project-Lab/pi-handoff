@@ -43,13 +43,17 @@ Python 배포본을 설치한 뒤 `DOCUMENT_AGENT_PYTHON`을 해당 Python 실�
 
 ```text
 DOCUMENT_AGENTMEM_URL=http://127.0.0.1:8765/mcp
-DOCUMENT_MEMORY_SCOPE=orders
+DOCUMENT_MEMORY_SCOPE=team/orders
 DOCUMENT_REPO_ID=team/orders
 ```
 
 서버 주소는 실제 운영·개발 환경에 맞춰 지정합니다. 예시 주소가 연결됐다고 가정하지 않습니다. Claude의 MCP env 설정, Codex의 `[mcp_servers.document.env]`, Pi를 시작하는 셸 환경 등 해당 호스트의 방법으로 전달합니다. 인증정보를 URL에 넣거나 URL query로 전달하지 않습니다. 이 버전은 별도 HTTP 인증 헤더 설정을 제공하지 않습니다.
 
-명시한 repo_id → scope만 사용하고 다른 프로젝트의 검색 결과·에피소드를 거부합니다. `memory_file`의 결정은 scope가 확인된 에피소드의 결정 ID·본문과 맞는 항목만 사용합니다. 서버가 제공하는 요약·이유는 저장된 설명이며 원문 독립 검증이나 현재 설계 의도 증명이 아닙니다. 상세 L3는 페이지당 50개·에피소드당 최대 20페이지, 검색은 최대 5개, 파일 결정은 최대 20개입니다. 상한·잘림·누락은 결과에 남깁니다.
+`DOCUMENT_MEMORY_SCOPE`는 agentmem의 프로젝트 이름입니다(`memory_status`의 `projects`, 보통 `owner/repo` 형태의 저장소 ID). 연결할 때 먼저 `memory_status`로 확인하고, agentmem에 없는 이름이면 사용할 수 있는 이름을 담아 `AGENTMEM_SCOPE_UNKNOWN`으로 멈춥니다. 다른 이름으로 조용히 "이력 없음"이 되지 않습니다.
+
+명시한 repo_id → scope만 사용하고 다른 프로젝트의 검색 결과·에피소드를 거부합니다. `memory_file`의 결정은 agentmem이 그 scope를 별도 프로젝트 저장소로 둘 때(`layout = "per_project"`) 그 저장소의 결정으로 받아들입니다(`scope_basis=agentmem_project_store`). 그렇지 않은 서버(단일 저장소, `memory_status` 없음)에서는 이전처럼 scope가 확인된 에피소드의 결정 ID·본문과 맞는 항목만 사용하고 `AGENTMEM_SCOPE_NOT_ISOLATED`를 남깁니다.
+
+에피소드 응답이 응답 상한(`history_bytes`)을 넘으면 문서 준비를 멈추지 않고 L2(코드 변경) → L3(도구 기록) 순으로 빼고 다시 받습니다. 뺀 부분은 `AGENTMEM_L2_TOO_LARGE`·`AGENTMEM_L3_TOO_LARGE`, 요약까지 넘으면 `AGENTMEM_EPISODE_TOO_LARGE`, L3 다음 페이지가 넘으면 `AGENTMEM_L3_PAGE_TOO_LARGE`로 남깁니다. 서버가 제공하는 요약·이유는 저장된 설명이며 원문 독립 검증이나 현재 설계 의도 증명이 아닙니다. 상세 L3는 페이지당 50개·에피소드당 최대 20페이지, 검색은 최대 5개, 파일 결정은 최대 20개입니다. 상한·잘림·누락은 결과에 남깁니다.
 
 독립 CLI 요청도 `history={"mode":"agentmem","endpoint":"...","scope":"..."}`와 repo_id를 사용할 수 있습니다. export를 명시하면 해당 export 경로를 사용합니다. 연결 오류를 Mock으로 대체하지 않습니다. 실제 운영 서버와의 종단 검증 결과는 구현 상태 문서에서 별도로 확인하세요.
 

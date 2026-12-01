@@ -63,6 +63,6 @@ python scripts/symbols.py surface "$W/static/typing.js" --root "$W"
 - **verified의 뜻**: "이 spec의 테스트가 마지막 수정 뒤 통과했다". 항목 하나하나가 테스트로 덮였다는 뜻은 아니다
 - **요청↔수정 연결**: 같은 턴(되묻기면 다음 턴까지) 기준. 여러 턴에 걸친 구현은 첫 턴 이후 같은 함수를 다시 고친 수정만 따라간다
 - **조회 순위**: 파일 겹침 + 글자 trigram. 의미 검색(임베딩)은 없다
-- **팀 DB**: MCP 서버(`history.ask`)가 아직 없어 `sqlite` 백엔드로 DB 프로토타입 파일을 직접 읽는다(인계 문서 방법 C, 개발용). 검색은 부분 문자열 포함 점수라 단어만 겹친 잡음이 섞일 수 있다
+- **팀 DB**: `agentmem` 백엔드는 agentmem 서버의 MCP `memory_ask`로 묻는다. 서버가 후보를 판정·검증하고, 확실한 결정이 없으면 빈 목록을 돌려준다. `sqlite` 백엔드는 DB 파일을 직접 읽는 부분 문자열 검색이라 관련 없는 질문에도 후보를 내며, 결과를 "검증 안 된 후보"로 표시한다
 - **skill 위치**: 지금은 `workspace/spec_skill/`. 팀 저장소에 넣을 때 `.claude/skills/spec/`로 옮기고 Codex용 `AGENTS.md` 안내를 붙인다
 - **DB 팀원 요구 사항**(`reason`·`alternatives` 구조화 필드, 결정↔파일 연결, `competing_actives` 노출)은 인계 문서 목록 그대로 남아 있다

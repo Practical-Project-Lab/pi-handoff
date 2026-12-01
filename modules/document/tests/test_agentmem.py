@@ -54,8 +54,8 @@ class AgentmemTests(unittest.TestCase):
     def test_all_stored_history_is_historical_and_foreign_file_decision_is_excluded(self):
         packet, stub = self.packet(), Stub()
         load_agentmem(self.request, packet, transport=stub)
-        self.assertEqual([name for name, _ in stub.calls], ["memory_search", "memory_episode", "memory_file"])
-        self.assertEqual(stub.calls[0][1]["scope"], "orders")
+        self.assertEqual([name for name, _ in stub.calls], ["memory_status", "memory_search", "memory_episode", "memory_file"])
+        self.assertEqual(stub.calls[1][1]["scope"], "orders")
         self.assertTrue(packet.history["live_rag_connected"])
         self.assertEqual(packet.history["provider_model_calls"], 0)
         historical = [s for s in packet.sources if s.provenance.get("provider") == "agentmem"]
@@ -130,6 +130,48 @@ class AgentmemTests(unittest.TestCase):
         load_agentmem(self.request, packet, transport=Missing())
         self.assertGreater(packet.history["accepted_items"], 0)
         self.assertIn("AGENTMEM_FILE_DECISIONS_UNAVAILABLE", [g["code"] for g in packet.gaps])
+
+    def test_project_store_accepts_file_decisions_of_that_scope(self):
+        def mutate(name, args, data):
+            if name == "memory_status":
+                data.clear(); data.update(layout="per_project", projects={"orders": {}, "billing": {}})
+        packet, stub = self.packet(), Stub(mutate)
+        load_agentmem(self.request, packet, transport=stub)
+        combined = "\n".join(s.content for s in packet.sources)
+        self.assertIn("PRIVATE OTHER PROJECT", combined)          # the store holds only "orders": its file decisions are that project's
+        codes = [g["code"] for g in packet.gaps]
+        self.assertNotIn("AGENTMEM_UNSCOPED_DECISIONS_EXCLUDED", codes); self.assertNotIn("AGENTMEM_SCOPE_NOT_ISOLATED", codes)
+        bases = {s.provenance.get("scope_basis") for s in packet.sources if s.provenance.get("record_kind") == "decision_context"}
+        self.assertEqual(bases, {"matched_episode", "agentmem_project_store"})
+        self.assertEqual(packet.history["scope_isolation"], "project_store")
+
+    def test_unknown_scope_names_the_projects(self):
+        def mutate(name, args, data):
+            if name == "memory_status":
+                data.clear(); data.update(layout="per_project", projects={"owner/orders": {}})
+        with self.assertRaises(DocumentError) as error:
+            load_agentmem(self.request, self.packet(), transport=Stub(mutate))
+        self.assertEqual(error.exception.code, "AGENTMEM_SCOPE_UNKNOWN")
+        self.assertIn("owner/orders", str(error.exception))
+
+    def test_large_episode_drops_parts_instead_of_failing(self):
+        class Large(Stub):
+            def __init__(self, too_large):
+                super().__init__(); self.too_large = too_large
+            def call(self, name, args):
+                if name == "memory_episode" and set(args["detail"]) & self.too_large:
+                    self.calls.append((name, args)); raise DocumentError("HISTORY_TOO_LARGE", "x")
+                return super().call(name, args)
+        packet = self.packet()
+        load_agentmem(self.request, packet, transport=Large({"L2"}))
+        codes = [g["code"] for g in packet.gaps]
+        self.assertIn("AGENTMEM_L2_TOO_LARGE", codes)
+        combined = "\n".join(s.content for s in packet.sources)
+        self.assertIn("Stored summary", combined); self.assertIn("historical passed", combined); self.assertNotIn("-old", combined)
+        packet = self.packet()
+        load_agentmem(self.request, packet, transport=Large({"L1", "L2", "L3"}))
+        self.assertIn("AGENTMEM_EPISODE_TOO_LARGE", [g["code"] for g in packet.gaps])
+        self.assertEqual(packet.history["episodes"][0]["records_received"], 0)
 
     def test_connection_error_stops_preparation(self):
         with patch("document_agent.history.agentmem.Transport.call", side_effect=DocumentError("AGENTMEM_CONNECTION_ERROR", "fixed")):
