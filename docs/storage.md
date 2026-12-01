@@ -11,7 +11,7 @@
 | `.data/projects/<프로젝트>/harness_state/runs/<하네스 id>.jsonl` | 실행마다 한 줄: 지시와 단계별 디테일 | 확장 (작업 종료 때) |
 | `~/.pi/agent/pi-handoff/projects/<프로젝트>/harnesses/` | 에이전트가 작성·수정한 로컬 하네스와 사용 횟수 | 확장 |
 
-- `format`이 `handoff.harness/v1`이고 `status`가 `approved`인 파일만 쓴다. 깨진 파일은 경고를 남기고 건너뛴다.
+- `format`이 `handoff.harness/v1`이고 `status`가 `approved`인 파일만 쓴다. JSON이 깨졌거나 필수 필드(`id`, `name`, `scope`, `version`, `trigger`, `procedure`, `rules` …)가 맞지 않는 파일은 경고를 남기고 그 파일만 건너뛴다.
 - `harnesses/` 안에서 같은 `id`가 여러 파일에 있으면 경로 순서상 나중 파일이 쓰인다. 올린 하네스는 버전이 더 높을 때만 `harnesses/`의 것을 대신한다.
 - 규칙의 `active`(대체되지 않음), 예외의 `active`(끝나지 않았고 `until`이 지나지 않음)는 하네스를 읽을 때 계산한다.
 - 하네스 `id`와 실행 기록의 `harness_id`는 파일 이름이 되므로 영문·숫자·`.`·`_`·`-`만 받는다(최대 128자).
@@ -48,7 +48,8 @@
 | `POST /v1/search {query, limit, detail: [L1, L3], l3_limit: 60, category_mode: ignore, scope, filters: {repo_id: scope}}` | `handoff_episodes`(query) |
 | `GET /v1/episodes/{id}?detail=L1,L3&l3_limit=60` | `handoff_episodes`(id), 재분류 때 근거 에피소드 |
 
-- 주소와 프로젝트(scope)는 `run.py`가 정한다(`--memory-url`, `--memory-scope`, [configuration.md](configuration.md)). agentmem이 여러 프로젝트를 담고 있으면 scope가 필요하다.
+- 주소와 프로젝트(scope)는 `run.py`가 정한다(`--memory-url`, `--memory-scope`, [configuration.md](configuration.md)). scope가 없으면 agentmem을 쓰지 않는다.
+- 검색 결과와 id 조회 결과는 `project.repo_id`가 scope와 같은 것만 쓴다. id 조회에서 다른 프로젝트의 에피소드가 오면 없는 에피소드로, 요청과 다른 id가 오면 오류로 본다.
 - agentmem이 없으면 하네스 기능은 그대로 쓰고, 과거 에피소드 조회만 "agentmem이 연결되지 않음"으로 실패한다.
 - 세션 수집은 agentmem이 한다(`agentmem update`/`watch`, pi 세션은 agentmem의 pi 확장). pi-handoff는 세션을 넣지 않는다.
 - 하네스 생성(`run.py build`)도 handoff가 같은 agentmem API(`GET /v1/episodes`, `/v1/sessions/{id}`, `/v1/search`)로 과거 기록을 읽는다.

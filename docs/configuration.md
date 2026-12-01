@@ -22,8 +22,9 @@
 ## 프로젝트, 하네스 폴더, agentmem
 
 - 프로젝트마다 하네스 폴더가 하나다(`.data/projects/<프로젝트>/harnesses/`). 서버를 띄우지 않는다.
-- 과거 에피소드는 agentmem 하나에서 받는다. agentmem의 프로젝트 이름(scope)은 `--memory-scope`, 없으면 이 프로젝트와 같은 이름(`owner/repo`의 `repo` 부분 포함), 그것도 없으면 agentmem에 하나뿐인 프로젝트다. 정하지 못하거나 agentmem이 응답하지 않으면 에피소드 조회 없이 진행한다.
-- 프로젝트 이름은 작업 폴더 이름이고, `run.py --project`로 바꾼다.
+- 과거 에피소드는 agentmem 하나에서 받는다. agentmem의 프로젝트 이름(scope)은 `--memory-scope`, 없으면 이 폴더의 git 원격(`owner/repo`)이나 이 프로젝트 이름과 **정확히 같은** agentmem 프로젝트다. 그 밖에는 추측하지 않는다(agentmem에 프로젝트가 하나뿐이어도 무관한 폴더에 연결하지 않는다). 정하지 못하거나 agentmem이 응답하지 않으면 에피소드 조회 없이 진행한다.
+- 에피소드는 scope가 있을 때만 받고, 받은 에피소드마다 `project.repo_id`가 scope와 같은지 확인한다. agentmem은 에피소드 id를 모든 프로젝트에서 찾기 때문이다.
+- 프로젝트 이름(`--project`가 없을 때): 이미 등록된 폴더(또는 그 하위)면 그 프로젝트, git 원격이 있으면 `owner__repo`(같은 저장소의 다른 클론은 하네스를 공유), 없으면 폴더 이름이다. 같은 이름으로 다른 폴더가 이미 등록돼 있으면 경로 해시를 붙여 나눈다(`a/api`와 `b/api`는 `api`, `api-<해시>`).
 - 확장이 프로젝트를 찾는 순서:
   1. `HANDOFF_HARNESS_DIR`과 `HANDOFF_PROJECT` (`run.py`가 넣는다)
   2. `~/.pi/agent/pi-handoff.json`에 등록된 폴더 중 현재 폴더를 포함하는 가장 깊은 것 (`run.py`가 실행할 때 등록한다)

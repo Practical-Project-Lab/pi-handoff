@@ -19,6 +19,7 @@ export interface MockProject {
 	harnessDir: string;
 	stateDir: string;
 	memoryUrl: string; // the mock agentmem
+	scope: string; // the agentmem project this project is (episodes need project.repo_id = scope)
 	harnesses: {
 		set(id: string, h: Harness): void; // a harness file written by run.py build / publish
 		get(id: string): Harness | undefined; // what the project serves (published ones without their `published` note)
@@ -49,6 +50,7 @@ export async function startMockProject(initial: Harness[] = []): Promise<MockPro
 		harnessDir,
 		stateDir,
 		memoryUrl: "",
+		scope: "team/p",
 		harnesses: {
 			set(id, h) {
 				mkdirSync(harnessDir, { recursive: true });
@@ -85,7 +87,7 @@ export async function startMockProject(initial: Harness[] = []): Promise<MockPro
 			down = v;
 		},
 		client() {
-			const inner = projectClient(store(), { url: mock.memoryUrl });
+			const inner = projectClient(store(), { url: mock.memoryUrl, scope: mock.scope });
 			return {
 				...inner,
 				async publish(h, uses, signal) {
