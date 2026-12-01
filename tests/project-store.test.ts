@@ -78,7 +78,7 @@ test("agentmem episode search sends the project scope and reads L1 / L3", async 
 		req.on("end", () => {
 			body = JSON.parse(raw || "{}");
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ results: [{ rank: 1, episode: { episode_id: "s#1", source: { agent: "pi" },
+			res.end(JSON.stringify({ results: [{ rank: 1, episode: { episode_id: "s#1", project: { repo_id: "team/app" }, source: { agent: "pi" },
 				messages: { L1: { request: "로그인 버그", steering: ["테스트도"] }, L3: { items: [{ tool: "bash", input: { command: "pytest" } }] } } } }] }));
 		});
 	});
@@ -89,6 +89,43 @@ test("agentmem episode search sends the project scope and reads L1 / L3", async 
 		assert.deepEqual(ep, { id: "s#1", agent: "pi", request: "로그인 버그", steering: ["테스트도"], calls: [{ tool: "bash", input: { command: "pytest" } }] });
 		assert.equal(body.scope, "team/app");
 		assert.deepEqual(body.filters, { repo_id: "team/app" });
+	} finally {
+		server.close();
+	}
+});
+
+test("a harness file missing required fields is skipped; the others are still listed", () => {
+	const { root, store } = project();
+	write(join(root, "harnesses"), "ok.json", harness("ok"));
+	const { name: _, ...noName } = harness("noname");
+	write(join(root, "harnesses"), "noname.json", noName);
+	write(join(root, "harnesses"), "badscope.json", harness("badscope", { scope: "everything" as never }));
+	write(join(root, "harnesses"), "norules.json", { ...harness("norules"), rules: "none" });
+	assert.deepEqual(store.list().map((s) => s.id), ["ok"]);
+	assert.deepEqual(store.get(["ok", "noname"]).missing, ["noname"]);
+});
+
+test("agentmem episodes of another project are never returned, by search or by id", async () => {
+	const episodes: Record<string, unknown> = {
+		"s#1": { episode_id: "s#1", project: { repo_id: "team/app" }, source: { agent: "pi" }, messages: { L1: { request: "우리 것" }, L3: { items: [] } } },
+		"o#1": { episode_id: "o#1", project: { repo_id: "other/svc" }, source: { agent: "pi" }, messages: { L1: { request: "남의 것" }, L3: { items: [] } } },
+		"x#1": { episode_id: "s#1", project: { repo_id: "team/app" }, messages: {} }, // answers a different id than asked
+	};
+	const server = createServer((req, res) => {
+		req.resume();
+		req.on("end", () => {
+			res.writeHead(200, { "Content-Type": "application/json" });
+			const id = decodeURIComponent(req.url?.match(/^\/v1\/episodes\/([^?]+)/)?.[1] ?? "");
+			res.end(JSON.stringify(id ? episodes[id] : { results: Object.values(episodes).slice(0, 2).map((episode, i) => ({ rank: i + 1, episode })) }));
+		});
+	});
+	await new Promise<void>((ok) => server.listen(0, "127.0.0.1", () => ok()));
+	try {
+		const m = memoryClient({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, scope: "team/app" });
+		assert.deepEqual((await m.search("것", 5)).map((e) => e.id), ["s#1"]);
+		assert.equal((await m.episode("s#1"))?.request, "우리 것");
+		assert.equal(await m.episode("o#1"), undefined);
+		await assert.rejects(m.episode("x#1"), /다른 에피소드/);
 	} finally {
 		server.close();
 	}

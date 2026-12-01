@@ -25,7 +25,8 @@ export function registerProgressHooks(s: Session): void {
 		}
 		if (event.toolName.startsWith("handoff_")) return;
 		s.callsSinceUpdate++;
-		s.dev?.toolCall(event.toolName, applied.todo.observe(event.toolName, event.input));
+		const step = applied.todo.observe(event.toolName, event.input); // counted in every mode, shown only in developer mode
+		s.dev?.toolCall(event.toolName, step);
 	});
 
 	pi.on("tool_result", async (event) => {

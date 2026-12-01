@@ -23,10 +23,11 @@ export interface PastEpisode {
 	calls: { tool: string; input: object }[];
 }
 
-/** Where agentmem is and which of its projects this one is (memory_status.projects; optional when it holds one). */
+/** Where agentmem is and which of its projects this one is (memory_status.projects). Without a scope agentmem is not
+ * used: its episode ids resolve in every project it holds, so only a known scope keeps other projects' records out. */
 export interface Memory {
 	url: string; // agentmem server base URL, e.g. http://127.0.0.1:8765
-	scope?: string;
+	scope: string;
 }
 
 export interface RagClient {
@@ -65,34 +66,38 @@ async function agentmemError(res: Response, what: string): Promise<Error> {
 	return new Error(`agentmem ${what}: HTTP ${res.status}${message ? ` ${message}` : ""}`);
 }
 
-/** Past episodes from agentmem. */
+const inScope = (value: unknown, scope: string) => obj(obj(value).project).repo_id === scope;
+
+/** Past episodes from agentmem, this project's only: every returned episode is checked against the scope (and the
+ * requested id), since agentmem looks an episode id up in all of its projects. */
 export function memoryClient(memory: Memory): Pick<RagClient, "search" | "episode"> {
 	const base = memory.url.replace(/\/+$/, "");
 	return {
 		async search(query, limit, signal) {
-			const body: Record<string, unknown> = { query, limit, detail: ["L1", "L3"], l3_limit: 60, category_mode: "ignore" };
-			if (memory.scope) Object.assign(body, { scope: memory.scope, filters: { repo_id: memory.scope } });
+			const body = { query, limit, detail: ["L1", "L3"], l3_limit: 60, category_mode: "ignore", scope: memory.scope, filters: { repo_id: memory.scope } };
 			const res = await fetch(`${base}/v1/search`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
 			if (!res.ok) throw await agentmemError(res, "/v1/search");
 			const results = obj(await res.json()).results;
-			return (Array.isArray(results) ? results : []).flatMap((r) => episodeOf(obj(r).episode) ?? []);
+			return (Array.isArray(results) ? results : []).flatMap((r) => (inScope(obj(r).episode, memory.scope) ? (episodeOf(obj(r).episode) ?? []) : []));
 		},
 		async episode(id, signal) {
 			const res = await fetch(`${base}/v1/episodes/${encodeURIComponent(id)}?detail=L1,L3&l3_limit=60`, { signal });
 			if (res.status === 404) return undefined;
 			if (!res.ok) throw await agentmemError(res, `/v1/episodes/${id}`);
-			return episodeOf(await res.json());
+			const ep = await res.json();
+			if (obj(ep).episode_id !== id) throw new Error(`agentmem /v1/episodes/${id}: 다른 에피소드(${String(obj(ep).episode_id)})가 왔습니다`);
+			return inScope(ep, memory.scope) ? episodeOf(ep) : undefined; // another project's episode: not this project's history
 		},
 	};
 }
 
-const NO_MEMORY = "agentmem이 연결되지 않아 과거 에피소드를 볼 수 없습니다 (run.py --memory-url, 또는 HANDOFF_MEMORY_URL)";
+const NO_MEMORY = "agentmem이 연결되지 않아 과거 에피소드를 볼 수 없습니다 (run.py --memory-scope로 agentmem 프로젝트를 지정, 또는 HANDOFF_MEMORY_URL·HANDOFF_MEMORY_SCOPE)";
 
 /** The project's harness files plus, when given, agentmem for past episodes. */
 export function projectClient(harnesses: ProjectHarnesses, memory?: Memory): RagClient {
 	const episodes = memory ? memoryClient(memory) : undefined;
 	return {
-		where: `하네스 ${harnesses.harnessDir}${memory ? ` · agentmem ${memory.url}${memory.scope ? ` (${memory.scope})` : ""}` : " · agentmem 없음"}`,
+		where: `하네스 ${harnesses.harnessDir}${memory ? ` · agentmem ${memory.url} (${memory.scope})` : " · agentmem 없음"}`,
 		async list(project) {
 			return harnesses.list(project);
 		},

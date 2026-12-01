@@ -39,7 +39,8 @@ function memoryOf(v: unknown): Memory | undefined {
 	if (!v || typeof v !== "object") return undefined;
 	const m = v as Record<string, unknown>;
 	const url = str(m.url);
-	return url ? { url, scope: str(m.scope) } : undefined;
+	const scope = str(m.scope);
+	return url && scope ? { url, scope } : undefined; // no scope: agentmem is not used (storage/rag.ts Memory)
 }
 
 /** The deepest registered folder that contains cwd. Entries from before harness files (only a rag server url) are skipped. */
@@ -67,12 +68,12 @@ export function serverFor(cwd: string): Server | undefined {
 	if (env.HANDOFF_HARNESS_DIR) {
 		const project = env.HANDOFF_PROJECT ?? reg?.project;
 		if (!project) return undefined;
-		const memory = env.HANDOFF_MEMORY_URL ? { url: env.HANDOFF_MEMORY_URL, scope: env.HANDOFF_MEMORY_SCOPE || undefined } : reg?.memory;
+		const memory = env.HANDOFF_MEMORY_URL ? memoryOf({ url: env.HANDOFF_MEMORY_URL, scope: env.HANDOFF_MEMORY_SCOPE }) : reg?.memory;
 		return { project, root: reg?.root ?? cwd, how: "HANDOFF_HARNESS_DIR", harnessDir: env.HANDOFF_HARNESS_DIR,
 			stateDir: env.HANDOFF_HARNESS_STATE ?? stateFor(env.HANDOFF_HARNESS_DIR), memory };
 	}
 	if (!reg) return undefined;
-	const memory = env.HANDOFF_MEMORY_URL ? { url: env.HANDOFF_MEMORY_URL, scope: env.HANDOFF_MEMORY_SCOPE || reg.memory?.scope } : reg.memory;
+	const memory = env.HANDOFF_MEMORY_URL ? memoryOf({ url: env.HANDOFF_MEMORY_URL, scope: env.HANDOFF_MEMORY_SCOPE || reg.memory?.scope }) : reg.memory;
 	return { project: reg.project, root: reg.root, how: "등록된 폴더", harnessDir: reg.harnessDir, stateDir: reg.stateDir ?? stateFor(reg.harnessDir), memory };
 }
 

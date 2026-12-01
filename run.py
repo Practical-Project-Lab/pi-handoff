@@ -28,6 +28,7 @@ project is the working directory's name unless --project says otherwise.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -85,9 +86,10 @@ def memory_status(url: str) -> dict | None:
         return None
 
 
-def memory_for(project: str, url: str | None, scope: str | None) -> dict | None:
+def memory_for(project: str, url: str | None, scope: str | None, identity: str | None = None) -> dict | None:
     """{url, scope} of agentmem for this project, or None (episode lookups off; harnesses still work).
-    scope: --memory-scope, else the agentmem project named like this one, else agentmem's only project."""
+    scope: --memory-scope, else the agentmem project that is this repository (git remote owner/repo) or has exactly
+    this project's name. Nothing else is guessed: another project's records must never be shown as this one's."""
     url = url or os.environ.get("HANDOFF_MEMORY_URL") or MEMORY_URL
     status = memory_status(url)
     if status is None:
@@ -95,16 +97,51 @@ def memory_for(project: str, url: str | None, scope: str | None) -> dict | None:
               f"agentmem serve를 켜거나 --memory-url로 지정하세요.", file=sys.stderr)
         return None
     names = sorted(status.get("projects") or {}) if status.get("layout") == "per_project" else []
-    if scope and names and scope not in names:
-        sys.exit(f"agentmem에 '{scope}' 프로젝트가 없습니다. 사용할 수 있는 이름: {', '.join(names)}")
-    if not scope:
-        same = [n for n in names if project_name(n.split("/")[-1]) == project or project_name(n) == project]
-        scope = same[0] if len(same) == 1 else names[0] if len(names) == 1 else None
-        if names and not scope:   # agentmem needs a scope when it holds several projects
-            print(f"agentmem 프로젝트를 정하지 못해 과거 에피소드 조회 없이 진행합니다 (후보: {', '.join(names)}). "
-                  f"--memory-scope로 지정하세요.", file=sys.stderr)
-            return None
-    return {"url": url, **({"scope": scope} if scope else {})}
+    if scope:
+        if names and scope not in names:
+            sys.exit(f"agentmem에 '{scope}' 프로젝트가 없습니다. 사용할 수 있는 이름: {', '.join(names)}")
+        return {"url": url, "scope": scope}
+    same = [n for n in names if n == identity or n == project or project_name(n.replace("/", "__")) == project]
+    if len(same) == 1:
+        return {"url": url, "scope": same[0]}
+    why = f"후보: {', '.join(names)}" if names else "agentmem이 프로젝트별 저장소(layout = per_project)가 아님"
+    print(f"agentmem에서 이 프로젝트를 찾지 못해 과거 에피소드 조회 없이 진행합니다 ({why}). "
+          f"--memory-scope로 지정하세요.", file=sys.stderr)
+    return None
+
+
+def repo_identity(workdir: Path) -> str | None:
+    """owner/repo of the folder's git remote (origin), or None."""
+    r = quiet(["git", "-C", str(workdir), "remote", "get-url", "origin"])
+    m = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?/?$", r.stdout.strip()) if r.returncode == 0 else None
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def registry() -> dict:
+    return json.loads(REGISTRY.read_text()).get("projects", {}) if REGISTRY.is_file() else {}
+
+
+def _inside(path: Path, folder: str) -> bool:
+    return path == Path(folder) or Path(folder) in path.parents
+
+
+def project_for(workdir: Path) -> tuple[str, str | None]:
+    """(project key, git owner/repo) for a folder without --project. A folder registered before keeps its project (the
+    deepest registered folder containing it, like the extension). Otherwise the key is the git remote (owner__repo), so
+    clones of one repository share harnesses; without a remote it is the folder name, made unique with a hash of the
+    path when another, unrelated folder of that name is registered already (a/api and b/api are separate projects)."""
+    identity = repo_identity(workdir)
+    reg = registry()
+    holders = [(len(p), name) for name, e in reg.items() for p in e.get("paths", []) if _inside(workdir, p)]
+    if holders:
+        return max(holders)[1], identity
+    if identity:
+        return project_name(identity.replace("/", "__")), identity
+    key = project_name(workdir.name)
+    others = [p for p in reg.get(key, {}).get("paths", []) if not _inside(Path(p), str(workdir))]
+    if others:
+        key = f"{key}-{hashlib.sha1(str(workdir).encode()).hexdigest()[:8]}"
+    return key, None
 
 
 def harness_dir(project: str) -> Path:
@@ -214,7 +251,7 @@ def register(project: str, workdir: Path, memory: dict | None) -> None:
 
 def main_pi(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(prog="run.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--project", help="프로젝트 이름 (기본: 작업 디렉터리 이름, 시나리오면 시나리오 이름)")
+    ap.add_argument("--project", help="프로젝트 이름 (기본: 이미 등록된 폴더면 그 프로젝트, git 원격이 있으면 owner__repo, 없으면 폴더 이름. 같은 이름의 다른 폴더가 있으면 경로 해시를 붙임)")
     ap.add_argument("--scenario", choices=("gir",), help="미리 준비된 테스트 프로젝트")
     ap.add_argument("--workdir", type=Path, help="pi가 작업할 디렉터리 (기본: 현재 디렉터리, 시나리오면 시나리오 저장소)")
     ap.add_argument("--memory-url", help=f"agentmem 서버 (기본: HANDOFF_MEMORY_URL, 없으면 {MEMORY_URL})")
@@ -239,9 +276,12 @@ def main_pi(argv: list[str]) -> None:
     link_extension()
 
     workdir = (args.workdir or Path.cwd()).expanduser().resolve()
-    project = project_name(args.project or args.scenario or workdir.name)
+    if args.project or args.scenario:
+        project, identity = project_name(args.project or args.scenario), repo_identity(workdir)
+    else:
+        project, identity = project_for(workdir)
     harness_dir(project).mkdir(parents=True, exist_ok=True)
-    memory = memory_for(project, args.memory_url, args.memory_scope)
+    memory = memory_for(project, args.memory_url, args.memory_scope, identity)
     if args.scenario == "gir":
         workdir = (args.workdir or scenario_gir()).expanduser().resolve()
     register(project, workdir, memory)
@@ -281,7 +321,7 @@ def main() -> None:
     project = project_name(a.project) if a.project else None
     if sub == "projects":
         names = {p.name for p in PROJECTS.glob("*/")} if PROJECTS.is_dir() else set()
-        folders = json.loads(REGISTRY.read_text()).get("projects", {}) if REGISTRY.is_file() else {}
+        folders = registry()
         for name in sorted(names | set(folders)):
             n = sum(1 for _ in harness_dir(name).rglob("*.json")) if harness_dir(name).is_dir() else 0
             entry = folders.get(name, {})
