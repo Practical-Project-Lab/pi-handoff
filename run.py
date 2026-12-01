@@ -117,6 +117,11 @@ def repo_identity(workdir: Path) -> str | None:
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
+def git_root(workdir: Path) -> Path | None:
+    r = quiet(["git", "-C", str(workdir), "rev-parse", "--show-toplevel"])
+    return Path(r.stdout.strip()).resolve() if r.returncode == 0 and r.stdout.strip() else None
+
+
 def registry() -> dict:
     return json.loads(REGISTRY.read_text()).get("projects", {}) if REGISTRY.is_file() else {}
 
@@ -125,14 +130,36 @@ def _inside(path: Path, folder: str) -> bool:
     return path == Path(folder) or Path(folder) in path.parents
 
 
+def _same_repo(name: str, entry: dict, workdir: Path, identity: str | None) -> bool:
+    """May `workdir` (git remote `identity`) keep using registered project `name`? Not when the project is another
+    repository: its key is another owner__repo, or another of its folders has a different git remote (registrations
+    made before project keys told folders of the same name apart)."""
+    if not identity:
+        return True
+    if "__" in name and name != project_name(identity.replace("/", "__")):
+        return False
+    for p in entry.get("paths", []):
+        q = Path(p)
+        if _inside(workdir, p) or _inside(q, str(workdir)) or not q.is_dir():
+            continue
+        other = repo_identity(q)
+        if other and other != identity:
+            return False
+    return True
+
+
 def project_for(workdir: Path) -> tuple[str, str | None]:
     """(project key, git owner/repo) for a folder without --project. A folder registered before keeps its project (the
-    deepest registered folder containing it, like the extension). Otherwise the key is the git remote (owner__repo), so
-    clones of one repository share harnesses; without a remote it is the folder name, made unique with a hash of the
-    path when another, unrelated folder of that name is registered already (a/api and b/api are separate projects)."""
-    identity = repo_identity(workdir)
+    deepest registered folder containing it, like the extension), unless that registration is another repository: a
+    separate git repository inside the registered folder, or a project whose other folders have a different remote.
+    Otherwise the key is the git remote (owner__repo), so clones of one repository share harnesses; without a remote it
+    is the folder name, made unique with a hash of the path when another, unrelated folder of that name is registered
+    already (a/api and b/api are separate projects)."""
+    identity, root = repo_identity(workdir), git_root(workdir)
     reg = registry()
-    holders = [(len(p), name) for name, e in reg.items() for p in e.get("paths", []) if _inside(workdir, p)]
+    holders = [(len(p), name) for name, e in reg.items() for p in e.get("paths", [])
+               if _inside(workdir, p) and not (root and Path(p) in root.parents)   # a repository of its own inside p
+               and _same_repo(name, e, workdir, identity)]
     if holders:
         return max(holders)[1], identity
     if identity:
@@ -237,6 +264,9 @@ def register(project: str, workdir: Path, memory: dict | None) -> None:
     serverFor)."""
     data = json.loads(REGISTRY.read_text()) if REGISTRY.is_file() else {}
     entry = data.setdefault("projects", {}).setdefault(project, {"paths": []})
+    for name, other in data["projects"].items():   # a folder belongs to one project
+        if name != project and str(workdir) in other.get("paths", []):
+            other["paths"].remove(str(workdir))
     entry.pop("url", None)  # a rag_db server per project, before harness files
     entry["harnesses"] = str(harness_dir(project))
     entry["state"] = str(PROJECTS / project / "harness_state")
@@ -276,14 +306,14 @@ def main_pi(argv: list[str]) -> None:
     link_extension()
 
     workdir = (args.workdir or Path.cwd()).expanduser().resolve()
+    if args.scenario == "gir":   # the folder pi works in decides the project and its records, so settle it first
+        workdir = (args.workdir or scenario_gir()).expanduser().resolve()
     if args.project or args.scenario:
         project, identity = project_name(args.project or args.scenario), repo_identity(workdir)
     else:
         project, identity = project_for(workdir)
     harness_dir(project).mkdir(parents=True, exist_ok=True)
     memory = memory_for(project, args.memory_url, args.memory_scope, identity)
-    if args.scenario == "gir":
-        workdir = (args.workdir or scenario_gir()).expanduser().resolve()
     register(project, workdir, memory)
     env = {**os.environ, "HANDOFF_PROJECT": project, "HANDOFF_HARNESS_DIR": str(harness_dir(project)),
            "HANDOFF_HARNESS_STATE": str(PROJECTS / project / "harness_state")}
