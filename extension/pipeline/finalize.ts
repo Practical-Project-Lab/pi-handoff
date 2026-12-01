@@ -1,7 +1,7 @@
 /**
  * After a run: what happens to each task harness it used.
  *
- *   details  every run's details (what each step did) go to the rag server (harness.record_run)
+ *   details  every run's details (what each step did) go to the project's run records (storage/harnesses.ts)
  *   kept     step titles and rules unchanged: stays as classified (a harness pi authored is saved in its category)
  *   changed  titles or rules changed during the run: classify again, looking at the episodes and details of the
  *            category's harnesses (pi's model, one call):
@@ -121,11 +121,11 @@ export async function finalize(
 		steps: u.run,
 	};
 	try {
-		if (!deps.rag) throw new Error("rag 서버 없음");
+		if (!deps.rag) throw new Error("프로젝트 연결 없음");
 		await deps.rag.recordRun(run, deps.signal);
-		lines.push(`디테일 저장: ${u.harness.name} (단계 ${u.run.length}개) → rag 서버`);
+		lines.push(`디테일 저장: ${u.harness.name} (단계 ${u.run.length}개) → 프로젝트 실행 기록`);
 	} catch (e) {
-		lines.push(`디테일을 rag 서버에 저장하지 못함: ${(e as Error).message}`);
+		lines.push(`디테일을 프로젝트 실행 기록에 저장하지 못함: ${(e as Error).message}`);
 	}
 
 	let saved: Harness | undefined;
@@ -174,7 +174,7 @@ export async function finalize(
 
 	const counted = saved ?? (u.origin === "local" ? u.harness : undefined);
 	const use = counted ? await recordUse(deps.local, deps.rag, counted.id, deps.now, deps.signal) : undefined;
-	if (use) lines.push(`로컬 하네스 ${counted?.name}: 사용 ${use.uses}회${use.published ? " → rag 서버에 올림" : use.publishError ? ` → 올리지 못함: ${use.publishError}` : ""}`);
+	if (use) lines.push(`로컬 하네스 ${counted?.name}: 사용 ${use.uses}회${use.published ? " → 프로젝트에 올림" : use.publishError ? ` → 올리지 못함: ${use.publishError}` : ""}`);
 	return { saved, action, lines, change, use };
 }
 

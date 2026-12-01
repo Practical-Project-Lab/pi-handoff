@@ -1,9 +1,9 @@
 /**
- * Which harnesses the agent can choose from, and when its own harnesses go to the rag server.
+ * Which harnesses the agent can choose from, and when its own harnesses go to the project's shared harnesses.
  *
- *   candidates = rag server's harness.list  .extend(  local store's list  )
- *   a local harness used PUBLISH_AFTER times -> harness.publish, once. If the server later deletes it, it is not
- *   published again (deleting is the server's call); the agent keeps using its local copy.
+ *   candidates = project harnesses (storage/harnesses.ts)  .extend(  local store's list  )
+ *   a local harness used PUBLISH_AFTER times -> published to the project, once. If it is later deleted there, it is not
+ *   published again (deleting is the project's call); the agent keeps using its local copy.
  */
 
 import type { Harness, Summary } from "../harness/format.ts";
@@ -17,7 +17,7 @@ export interface Candidate extends Summary {
 	origin: Origin;
 }
 
-/** The rag list extended with the local list. An id in both (a published local harness) stays once, as local. */
+/** The project list extended with the local list. An id in both (a published local harness) stays once, as local. */
 export async function candidates(
 	rag: RagClient | undefined,
 	local: LocalStore,
@@ -41,7 +41,7 @@ export async function candidates(
 	return { list: merged, ragCount, ragError };
 }
 
-/** Full harnesses of the chosen candidates, each from where it was listed. Ids the server no longer has: `missing`. */
+/** Full harnesses of the chosen candidates, each from where it was listed. Ids the project no longer has: `missing`. */
 export async function fetchHarnesses(
 	picked: Candidate[],
 	rag: RagClient | undefined,

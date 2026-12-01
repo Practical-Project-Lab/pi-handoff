@@ -1,4 +1,4 @@
-/** The harness format handoff.harness/v1 (rag_db api/harness.py HARNESS_SCHEMA) plus `category` and step `kind`. */
+/** The harness format handoff.harness/v1 (handoff export-harnesses; checks in storage/harnesses.ts) plus `category` and step `kind`. */
 
 export interface Binding {
 	kind: string;
@@ -9,7 +9,7 @@ export interface Binding {
 }
 /**
  * A procedure step. `step` is its title: kept across runs; what was actually done in a run is that run's detail
- * (storage/rag.ts RunRecord). `kind` = the catalog step (harness/steps.ts) the title is an instance of, for mechanical evidence; harnesses
+ * (storage/harnesses.ts RunRecord). `kind` = the catalog step (harness/steps.ts) the title is an instance of, for mechanical evidence; harnesses
  * built by handoff have catalog names as titles and no `kind`.
  */
 export interface Step {

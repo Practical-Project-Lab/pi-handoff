@@ -2,11 +2,10 @@
 
 import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { categoryOf } from "../harness/format.ts";
-import { localStore, scope, serverFor } from "../project.ts";
+import { clientFor, localStore, scope, serverFor } from "../project.ts";
 import { render } from "../run/prompt.ts";
 import type { Session } from "../session.ts";
 import { type Candidate, candidates } from "../storage/catalog.ts";
-import { ragClient } from "../storage/rag.ts";
 import { paint } from "../ui/diff.ts";
 import { reportDiff } from "../ui/report.ts";
 
@@ -14,13 +13,13 @@ async function list(ctx: ExtensionContext): Promise<void> {
 	const server = serverFor(ctx.cwd);
 	if (!server) return ctx.ui.notify("이 폴더의 프로젝트를 알 수 없습니다.", "warning");
 	const local = localStore(server.project);
-	const { list, ragError } = await candidates(ragClient(server.url), local, scope());
+	const { list, ragError } = await candidates(clientFor(server), local, scope());
 	const line = (c: Candidate) => {
 		const u = c.origin === "local" ? local.usage(c.id) : undefined;
-		const where = u ? `로컬 ${u.uses}회${u.published ? ", rag에 올림" : ""}` : "rag";
+		const where = u ? `로컬 ${u.uses}회${u.published ? ", 프로젝트에 올림" : ""}` : "프로젝트";
 		return `${c.scope === "global" ? "[전역]" : `[${categoryOf(c)}]`} ${c.name} v${c.version} (${c.id} · ${where})`;
 	};
-	ctx.ui.notify([...list.map(line), ...(ragError ? [`rag 서버 오류: ${ragError}`] : [])].join("\n") || "하네스 없음", "info");
+	ctx.ui.notify([...list.map(line), ...(ragError ? [`프로젝트 하네스 오류: ${ragError}`] : [])].join("\n") || "하네스 없음", "info");
 }
 
 function status(s: Session, ctx: ExtensionContext): void {
@@ -32,9 +31,9 @@ function status(s: Session, ctx: ExtensionContext): void {
 			(applied.todo.items.length ? `\n${applied.todo.forUser(s.devMode).join("\n")}` : "")
 		: "이번 지시에 적용된 하네스가 없습니다.";
 	const server = serverFor(ctx.cwd);
-	const where = server ? `${server.project} · ${server.url} (${server.how})` : "연결 없음";
+	const where = server ? `${server.project} · ${clientFor(server).where} (${server.how})` : "연결 없음";
 	const approve = s.autoApprove ? "자동 진행" : "확인 후 진행";
-	ctx.ui.notify(`${msg}\n모드: ${s.devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  서버: ${where}  범위: ${JSON.stringify(scope())}`, "info");
+	ctx.ui.notify(`${msg}\n모드: ${s.devMode ? "개발" : "사용자"}  하네스 확인: ${approve}  프로젝트: ${where}  범위: ${JSON.stringify(scope())}`, "info");
 }
 
 export function registerHarnessCommand(s: Session): void {

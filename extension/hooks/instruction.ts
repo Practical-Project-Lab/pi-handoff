@@ -2,7 +2,7 @@
 
 import { categoryOf } from "../harness/format.ts";
 import { prepare } from "../pipeline/prepare.ts";
-import { localStore, serverFor } from "../project.ts";
+import { clientFor, localStore, serverFor } from "../project.ts";
 import { render } from "../run/prompt.ts";
 import { type Applied, NO_UI_STOP, type Session } from "../session.ts";
 import { DevView } from "../ui/dev.ts";
@@ -17,12 +17,12 @@ export function registerInstructionHooks(s: Session): void {
 		const server = serverFor(ctx.cwd);
 		if (!server) {
 			ctx.ui.setStatus("handoff", "handoff: 이 폴더의 프로젝트 없음");
-			s.print(ctx, ["이 폴더의 프로젝트(rag 서버, 로컬 하네스)를 알 수 없어 하네스 없이 진행합니다. 프로젝트 폴더에서 python3 <pi-handoff>/run.py로 한 번 실행하면 연결됩니다."], "warning");
+			s.print(ctx, ["이 폴더의 프로젝트(하네스 폴더, agentmem)를 알 수 없어 하네스 없이 진행합니다. 프로젝트 폴더에서 python3 <pi-handoff>/run.py로 한 번 실행하면 연결됩니다."], "warning");
 			return { action: "continue" };
 		}
 		s.dev = s.devMode ? new DevView(ctx) : undefined;
 		s.dev?.start(event.text);
-		s.dev?.stage(`프로젝트: ${server.project} · 서버 ${server.url} (${server.how}) · 로컬 ${localStore(server.project).dir}`);
+		s.dev?.stage(`프로젝트: ${server.project} · ${clientFor(server).where} (${server.how}) · 로컬 ${localStore(server.project).dir}`);
 		ctx.ui.setStatus("handoff", "handoff: 하네스 요청 중…");
 
 		let applied: Applied;
@@ -60,7 +60,8 @@ export function registerInstructionHooks(s: Session): void {
 		s.showTodo(ctx);
 		pi.appendEntry("handoff", {
 			instruction: event.text,
-			server: server.url,
+			harness_dir: server.harnessDir,
+			memory: server.memory?.url,
 			harnesses: checked.harnesses.map((h) => ({ id: h.id, name: h.name, category: categoryOf(h), version: h.version, origin: applied.origin.get(h) })),
 			excluded_rules: checked.rules.filter((r) => r.exclude).map((r) => ({ harness: r.harness.id, rule: r.rule.id, reason: r.exclude })),
 			excluded_steps: checked.steps.filter((x) => x.exclude).map((x) => ({ harness: x.harness.id, step: x.step.step, reason: x.exclude })),

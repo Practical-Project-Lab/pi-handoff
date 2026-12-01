@@ -1,4 +1,4 @@
-/** The run ends: details to the rag server; each task harness kept as classified or classified again (pipeline/finalize.ts). */
+/** The run ends: details to the project's run records; each task harness kept as classified or classified again (pipeline/finalize.ts). */
 
 import { categoryOf } from "../harness/format.ts";
 import { askModel } from "../model.ts";

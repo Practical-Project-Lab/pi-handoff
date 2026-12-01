@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { checkEnvironment } from "../extension/pipeline/check.ts";
 import { lineDiff, paint } from "../extension/ui/diff.ts";
 import { reportDiff } from "../extension/ui/report.ts";
-import { harness } from "./support/mock-rag.ts";
+import { harness } from "./support/mock-project.ts";
 
 test("lineDiff marks removed and added lines around the common ones", () => {
 	assert.deepEqual(lineDiff(["a", "b", "c"], ["a", "x", "c", "d"]).map((l) => `${l.op}${l.text}`), [" a", "+x", "-b", " c", "+d"]);
