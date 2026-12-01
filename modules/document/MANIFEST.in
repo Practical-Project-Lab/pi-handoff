@@ -1,0 +1,18 @@
+include README.md .gitignore .gitattributes .env.example
+recursive-include src/document_agent/prompts *.md *.json
+recursive-include docs *.md *.json
+include examples/*.json
+recursive-include examples/repository *.py *.cs *.md
+recursive-include tests *.py
+recursive-include tools *.py *.mjs
+recursive-include adapters/pi *.mjs *.mts *.json
+exclude docs/LOCAL_DEMO.md docs/HISTORY_0_2.md docs/LEGACY_API_GUIDE.md docs/LIVE_PILOT_REVIEW.md
+exclude tools/check_pi_host.mjs
+exclude adapters/pi/tests/scripted-provider.mjs adapters/pi/tests/no-network.mjs
+prune outputs
+prune examples/outputs
+prune verification
+prune .venv
+prune .build-tools
+prune .build-deps
+global-exclude *.pyc *.pyo

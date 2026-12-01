@@ -1,0 +1,10 @@
+{
+  "name": "handoff-document-agent-pi",
+  "version": "0.3.0-rc.1",
+  "private": true,
+  "type": "module",
+  "description": "Thin Pi connection to the installed Python Document Agent engine",
+  "exports": "./extension.mjs",
+  "scripts": {"test": "node --test tests/*.test.mjs"},
+  "engines": {"node": ">=22"}
+}

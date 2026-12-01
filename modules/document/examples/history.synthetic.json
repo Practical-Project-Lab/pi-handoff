@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "repo_id": "demo/orders",
+  "sources": [{
+    "source_id": "decision-demo-01",
+    "source_type": "decision",
+    "temporal_status": "historical",
+    "content": "합성 과거 기록: 입력 오류를 초기에 발견하기 위해 주문 생성 전에 고객과 가격을 검증하기로 했다.",
+    "locator": {"session_id": "synthetic-order-session", "message_seq": 0, "seq_space": "synthetic_message_0based"},
+    "provenance": {"provider": "synthetic_fixture", "synthetic": true},
+    "lifecycle": {"status": "active"}
+  }]
+}

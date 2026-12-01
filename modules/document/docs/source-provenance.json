@@ -1,0 +1,338 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-11-18",
+  "scope": "source_lineage_not_runtime_dependencies",
+  "new_package_version": "0.3.0rc1",
+  "sources": [
+    {
+      "target": "src/document_agent/target.py",
+      "method": "new_implementation",
+      "origins": [],
+      "notes": "Bounded snapshot-aware lexical target discovery; independent of Pi, Node, parent packages and RAG."
+    },
+    {
+      "target": "src/document_agent/collection.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "src/document_agent/adapters/local.py",
+          "sha256": "9f152af9d9e7c5eeb505a63808a51e96d0a09ba82034ee91c24875fb7409b575",
+          "selected_symbols": {
+            "LocalGitProvider.snapshot": {
+              "line_start": 36,
+              "line_end": 51
+            },
+            "LocalGitProvider.read": {
+              "line_start": 65,
+              "line_end": 79
+            },
+            "LocalGitProvider.history": {
+              "line_start": 81,
+              "line_end": 93
+            },
+            "LocalSourceProvider.collect": {
+              "line_start": 179,
+              "line_end": 224
+            },
+            "LocalSourceProvider.validate": {
+              "line_start": 226,
+              "line_end": 232
+            },
+            "python_facts": {
+              "line_start": 96,
+              "line_end": 141
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/models.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "src/document_agent/core/models.py",
+          "sha256": "538ba656ce52f3c1ca7a8d81225f65c4598a0b9fc560431af8b8ffaff3541989",
+          "selected_symbols": {
+            "Snapshot": {
+              "line_start": 44,
+              "line_end": 49
+            },
+            "SourceEvidence": {
+              "line_start": 53,
+              "line_end": 63
+            },
+            "EvidencePacket": {
+              "line_start": 138,
+              "line_end": 152
+            },
+            "GenerateRequest": {
+              "line_start": 29,
+              "line_end": 40
+            }
+          }
+        },
+        {
+          "path": "src/document_agent/cli.py",
+          "sha256": "769d88140fb5e4c720d74b99cb7450bf74eb18c86645f7a3333a2a593e9743fc",
+          "selected_symbols": {
+            "main": {
+              "line_start": 42,
+              "line_end": 106
+            },
+            "request_from_json": {
+              "line_start": 16,
+              "line_end": 39
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/safety.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "src/document_agent/core/safety.py",
+          "sha256": "cad0f706b3337f087892a0e98e618e094990945ad6db48523cba5e987adfc581",
+          "selected_symbols": {
+            "relative_path": {
+              "line_start": 26,
+              "line_end": 31
+            },
+            "safe_local": {
+              "line_start": 38,
+              "line_end": 43
+            },
+            "sha": {
+              "line_start": 10,
+              "line_end": 11
+            },
+            "redact": {
+              "line_start": 18,
+              "line_end": 23
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/history/export.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "experiments/evidence_handoff/core.py",
+          "sha256": "d7292ae5df9f5c2baf96aa2f5ceb6dd00497b7daffd08339d6f45c96ba0dfce7",
+          "selected_symbols": {
+            "load_history": {
+              "line_start": 26,
+              "line_end": 62
+            },
+            "execution_links": {
+              "line_start": 148,
+              "line_end": 176
+            },
+            "collect": {
+              "line_start": 65,
+              "line_end": 108
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/evidence.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "experiments/swechat_monodreams/official_import/freeze_inputs.py",
+          "sha256": "8a86fb5f8ce85f4892f6a36cabf9bec63ca56bb85cde3c592718cd26b8a73910",
+          "selected_symbols": {
+            "freeze": {
+              "line_start": 27,
+              "line_end": 106
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/writers/claude.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "experiments/swechat_monodreams/workflow/claude_markdown.py",
+          "sha256": "e95d69bf9695db276d8bb53516350d0cdb38f04633be96b772adc438a9a7dc57",
+          "selected_symbols": {
+            "build_request": {
+              "line_start": 16,
+              "line_end": 20
+            },
+            "MarkdownClient.complete": {
+              "line_start": 27,
+              "line_end": 78
+            }
+          }
+        },
+        {
+          "path": "src/document_agent/adapters/claude.py",
+          "sha256": "5b1648246f5adb9fe8f5d285c3722dd528d89c95512a6b5edf871419f370b741",
+          "selected_symbols": {
+            "build_claude_request": {
+              "line_start": 31,
+              "line_end": 39
+            },
+            "ClaudeLLM.complete": {
+              "line_start": 60,
+              "line_end": 106
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/validation.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "experiments/swechat_monodreams/stage2/check_document.py",
+          "sha256": "879ce82c386883fbce353442fd219f3c5f31f40c5568730a42a87ba0c5a8e9b4",
+          "selected_symbols": {
+            "inspect_markdown": {
+              "line_start": 32,
+              "line_end": 84
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/artifacts.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "src/document_agent/core/artifacts.py",
+          "sha256": "5479a04823af9da4c4efcfe091f9bb8593917e7cc60e5c8eb97cc26e653cb162",
+          "selected_symbols": {
+            "save_result": {
+              "line_start": 10,
+              "line_end": 31
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/pipeline.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "src/document_agent/core/pipeline.py",
+          "sha256": "14493ee30bdfc96d4af8306b109077ae0860c3f27fcdb20bb2bccd8d9febb712",
+          "selected_symbols": {
+            "DocumentAgent.generate": {
+              "line_start": 21,
+              "line_end": 117
+            },
+            "DocumentAgent._append_history": {
+              "line_start": 119,
+              "line_end": 163
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/prompts/reference/t3.original.md",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "experiments/swechat_monodreams/official_import/t3-fixed.md",
+          "sha256": "143c2edb04ef206ac39f992f2569f8f1cc301d963b03bcaa805b51c9336a552b",
+          "selected_symbols": {}
+        }
+      ]
+    },
+    {
+      "target": "examples/repository/order.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "examples/demo/order.py",
+          "sha256": "9ec322607de6c9ccceb881aa5006c9eaf02f789a36ed3bb7a1b48e66be3c3f8e",
+          "selected_symbols": {
+            "create_order": {
+              "line_start": 4,
+              "line_end": 10
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "examples/repository/test_order.py",
+      "method": "adapted_or_extracted_no_runtime_parent_import",
+      "origins": [
+        {
+          "path": "examples/demo/test_order.py",
+          "sha256": "7f80a3e72ec2ad3f26e1c707045333e94867ab1fb5a84a6c05b2dbf5ec2655fd",
+          "selected_symbols": {
+            "OrderTest": {
+              "line_start": 6,
+              "line_end": 12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "target": "src/document_agent/host.py",
+      "method": "new_host_neutral_session_service",
+      "origins": [
+        "0.2.1 pipeline.prepare and shared validation/storage"
+      ]
+    },
+    {
+      "target": "src/document_agent/mcp.py",
+      "method": "new_bounded_mcp_stdio_transport",
+      "origins": [
+        "MCP 2025-11-25 lifecycle, transports, tools specification"
+      ]
+    },
+    {
+      "target": "src/document_agent/history/agentmem.py",
+      "method": "python_port_of_read_only_agentmem_integration_constraints",
+      "origins": [
+        "previous plugins/document-agent/src/agentmem.mjs",
+        "previous plugins/document-agent/src/evidence.mjs"
+      ]
+    },
+    {
+      "target": "adapters/pi",
+      "method": "new_thin_transport_only_no_document_engine",
+      "origins": [
+        "Pi extension tool registration API",
+        "installed Python MCP tools/list schemas"
+      ]
+    }
+  ],
+  "preserved_T3_original_sha256": "143c2edb04ef206ac39f992f2569f8f1cc301d963b03bcaa805b51c9336a552b",
+  "originals_modified": false,
+  "runtime_parent_imports": false,
+  "api_sources": [
+    {
+      "url": "https://platform.claude.com/docs/en/api/messages/create",
+      "checked": "2026-11-18"
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/api/versioning",
+      "checked": "2026-11-18"
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/models/haiku-5-5/overview",
+      "checked": "2026-11-18"
+    }
+  ],
+  "baseline_package_version": "0.2.1",
+  "integration_date": "2026-11-19"
+}

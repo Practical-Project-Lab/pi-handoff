@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "handoff-document-agent"
+version = "0.3.0rc1"
+description = "Evidence-based Korean handoff documents from local code, Git, and supplied history"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+document-agent = "document_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+document_agent = ["host-tools.json", "prompts/*.md", "prompts/reference/*.md", "prompts/*.json"]
