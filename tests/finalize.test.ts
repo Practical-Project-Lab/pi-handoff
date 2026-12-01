@@ -8,25 +8,20 @@ import { type Decision, finalize, isModified, type Used } from "../extension/pip
 import { HarnessTodo } from "../extension/run/todo.ts";
 import { candidates, PUBLISH_AFTER } from "../extension/storage/catalog.ts";
 import { LocalStore } from "../extension/storage/local.ts";
-import { ragClient } from "../extension/storage/rag.ts";
-import { harness, type MockRag, startMockRag } from "./support/mock-rag.ts";
+import { harness, type MockProject, startMockProject } from "./support/mock-project.ts";
 
 const now = new Date("2026-11-18T00:00:00Z");
 const W = "/work/p";
 
-let mock: MockRag;
+let mock: MockProject;
 before(async () => {
-	mock = await startMockRag();
+	mock = await startMockProject();
 });
 after(() => mock.close());
 
 function setup() {
-	mock.harnesses.clear();
-	mock.runs.length = 0;
-	mock.publishes.length = 0;
-	mock.episodes.length = 0;
-	mock.down = false;
-	return { local: new LocalStore(join(mkdtempSync(join(tmpdir(), "handoff-")), "harnesses")), rag: ragClient(mock.url) };
+	mock.reset();
+	return { local: new LocalStore(join(mkdtempSync(join(tmpdir(), "handoff-")), "harnesses")), rag: mock.client() };
 }
 
 const dl = (over: Partial<Harness> = {}) =>
@@ -145,7 +140,7 @@ test("not this category's work → a new category; a 'new' category that already
 	assert.equal(clash.saved?.category, "딥러닝 실험");
 });
 
-test("a changed rule is a change; the rag server being down loses the details but not the harness", async () => {
+test("a changed rule is a change; the project being unreachable loses the details but not the harness", async () => {
 	const x = setup();
 	mock.down = true;
 	const u = { ...run(dl()), rules: [] };
@@ -156,7 +151,7 @@ test("a changed rule is a change; the rag server being down loses the details bu
 	assert.equal(x.local.list().length, 1);
 });
 
-test(`local harnesses saved at run end count uses and reach the rag server at ${PUBLISH_AFTER}`, async () => {
+test(`local harnesses saved at run end count uses and reach the project at ${PUBLISH_AFTER}`, async () => {
 	const x = setup();
 	const h = dl({ id: "a-1", source: "local" });
 	await finalize({ ...run(h), origin: "new" }, deps(x));

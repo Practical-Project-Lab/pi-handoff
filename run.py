@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""One pi plugin for harnesses, documents and specs, plus a rag server per project in Docker.
+"""One pi plugin for harnesses, documents and specs. No servers of its own.
 
-Every project has its own rag server (own episode DB, own harnesses). The project is the working directory's name
-unless --project says otherwise.
+Every project has its own harness folder; past episodes come from agentmem (Practical-Project-Lab/agentmem). The
+project is the working directory's name unless --project says otherwise.
 
     python3 run.py install                                       # pi 0.73.1 + unified plugin + Python engine
     python3 run.py install --dev                                 # also TypeScript / Python test dependencies
-    cd <project> && python3 <pi-handoff>/run.py                  # pi here, with this project's rag server
+    cd <project> && python3 <pi-handoff>/run.py                  # pi here, with this project's harnesses and agentmem
     python3 run.py --scenario gir                                # GIR-shaped repo + the GIR project (needs ../handoff)
-    python3 run.py ingest --project NAME <transcript.jsonl>...   # add claude-code / omp sessions to NAME's rag server
-    python3 run.py build --project NAME                          # NAME's harnesses from its sessions (Codex, minutes)
+    python3 run.py build --project NAME                          # NAME's harnesses from its agentmem episodes (Codex, minutes)
     python3 run.py publish --project NAME --workspace <dir>      # NAME's harnesses from an existing handoff workspace
-    python3 run.py projects                                      # projects, their servers and folders
-    python3 run.py stop [--project NAME]                         # stop rag servers (data stays in .data/projects/)
+    python3 run.py projects                                      # projects, harness counts, agentmem, folders
     python3 run.py --dev                                         # developer mode: every stage and step shown (no model)
     python3 run.py --scenario gir --auto-approve -- --mode json -p "지시"   # args after -- go to pi
 
 - pi: installed with npm; the extension is linked into pi's agent dir (~/.pi/agent/extensions/pi-handoff, or
   $PI_CODING_AGENT_DIR), so every pi loads it. `/login` once inside pi.
-- `pi-handoff-rag-<project>` containers: rag_db dev branch (../rag_db or RAG_DB_SRC): episode API + harness MCP
-  (/mcp). Data: .data/projects/<project>/{rag/episodes.db, harnesses/}; a fixed 127.0.0.1 port per project
-  (.data/projects/<project>/port).
-- Each run records the folder → server URL in <agent dir>/pi-handoff.json, so plain `pi` in that folder later finds
-  the same project's server.
+- Harnesses: .data/projects/<project>/harnesses/ (handoff export-harnesses writes them; the extension reads them for
+  every instruction); published harnesses and run records in .data/projects/<project>/harness_state/.
+- Past episodes: agentmem (`agentmem serve`, default http://127.0.0.1:8765; --memory-url, --memory-scope). It collects
+  the sessions itself (agentmem update / watch, or its pi extension). Without it harnesses still work.
+- Each run records the folder → harness dir + agentmem in <agent dir>/pi-handoff.json, so plain `pi` in that folder
+  later finds the same project.
 - Document and Spec cores ship in modules/. Python 3.11+ is installed in .venv; no sibling plugin repos needed.
 """
 
@@ -33,21 +32,18 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
-import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECTS = ROOT / ".data" / "projects"
-RAG_IMAGE = "pi-handoff-rag"
-RAG_PORT = 8765  # inside the container
+MEMORY_URL = "http://127.0.0.1:8765"  # agentmem serve's default
+MCP_VERSION = "2026-07-28"
 PI_VERSION = "0.73.1"
 AGENT_DIR = Path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")).expanduser()  # pi's own setting
-REGISTRY = AGENT_DIR / "pi-handoff.json"  # folder -> project server, read by the extension (extension/index.ts)
-RAG_SRC = Path(os.environ.get("RAG_DB_SRC", ROOT.parent / "rag_db")).expanduser()
+REGISTRY = AGENT_DIR / "pi-handoff.json"  # folder -> project harness dir + agentmem, read by the extension (extension/project.ts)
 HANDOFF_SRC = Path(os.environ.get("HANDOFF_SRC", ROOT.parent / "handoff")).expanduser()  # harness generation (experiments)
 DEFAULT_PI_ARGS = ["--provider", "openai-codex", "--model", "gpt-6-luna"]
 
@@ -63,86 +59,59 @@ def quiet(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def project_name(name: str) -> str:
-    """Docker container names allow [a-zA-Z0-9_.-]."""
+    """A folder name under .data/projects: [a-z0-9_.-]."""
     clean = re.sub(r"[^a-z0-9_.-]+", "-", name.lower()).strip("-.")
     if not clean:
         sys.exit(f"프로젝트 이름으로 쓸 수 없습니다: {name!r} (--project로 지정)")
     return clean
 
 
-def container(project: str) -> str:
-    return f"pi-handoff-rag-{project}"
+# ---- agentmem (past episodes) ---------------------------------------------------------------------
+
+def memory_status(url: str) -> dict | None:
+    """agentmem's memory_status over MCP, or None when it does not answer."""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": MCP_VERSION}, "name": "memory_status", "arguments": {}}}
+    req = urllib.request.Request(url.rstrip("/") + "/mcp", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            result = json.loads(r.read()).get("result") or {}
+        data = result.get("structuredContent")
+        if data is None:
+            data = json.loads(result["content"][0]["text"])
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
 
 
-# ---- docker ----------------------------------------------------------------------------------------
-
-def ensure_docker() -> None:
-    if quiet(["docker", "info"]).returncode == 0:
-        return
-    if not shutil.which("colima"):
-        sys.exit("docker 데몬이 없습니다. colima(brew install colima docker)나 Docker Desktop을 켜 주세요.")
-    run(["colima", "start"])
-
-
-def ensure_image(rebuild: bool) -> bool:
-    """Build the rag server image if missing (or with `rebuild`); True if it was (re)built."""
-    if not rebuild and quiet(["docker", "image", "inspect", RAG_IMAGE]).returncode == 0:
-        return False
-    if not (RAG_SRC / "Dockerfile").is_file() or not (RAG_SRC / "api" / "harness.py").is_file():
-        sys.exit(f"rag 서버 소스가 없습니다: {RAG_SRC} (rag_db를 clone하고 dev 브랜치로, 또는 RAG_DB_SRC)")
-    run(["docker", "build", "-t", RAG_IMAGE, str(RAG_SRC)])
-    return True
-
-
-def host_port(project: str) -> int:
-    """A fixed 127.0.0.1 port per project, so the URL recorded for plain `pi` stays valid across restarts."""
-    f = PROJECTS / project / "port"
-    if f.is_file():
-        return int(f.read_text())
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(str(port))
-    return port
+def memory_for(project: str, url: str | None, scope: str | None) -> dict | None:
+    """{url, scope} of agentmem for this project, or None (episode lookups off; harnesses still work).
+    scope: --memory-scope, else the agentmem project named like this one, else agentmem's only project."""
+    url = url or os.environ.get("HANDOFF_MEMORY_URL") or MEMORY_URL
+    status = memory_status(url)
+    if status is None:
+        print(f"agentmem이 응답하지 않습니다 ({url}): 과거 에피소드 조회 없이 진행합니다. "
+              f"agentmem serve를 켜거나 --memory-url로 지정하세요.", file=sys.stderr)
+        return None
+    names = sorted(status.get("projects") or {}) if status.get("layout") == "per_project" else []
+    if scope and names and scope not in names:
+        sys.exit(f"agentmem에 '{scope}' 프로젝트가 없습니다. 사용할 수 있는 이름: {', '.join(names)}")
+    if not scope:
+        same = [n for n in names if project_name(n.split("/")[-1]) == project or project_name(n) == project]
+        scope = same[0] if len(same) == 1 else names[0] if len(names) == 1 else None
+        if names and not scope:   # agentmem needs a scope when it holds several projects
+            print(f"agentmem 프로젝트를 정하지 못해 과거 에피소드 조회 없이 진행합니다 (후보: {', '.join(names)}). "
+                  f"--memory-scope로 지정하세요.", file=sys.stderr)
+            return None
+    return {"url": url, **({"scope": scope} if scope else {})}
 
 
-def host_url(project: str) -> str:
-    return f"http://127.0.0.1:{host_port(project)}"
+def harness_dir(project: str) -> Path:
+    return PROJECTS / project / "harnesses"
 
 
-def ensure_rag(project: str, recreate: bool) -> None:
-    name, port = container(project), host_port(project)
-    state = quiet(["docker", "inspect", "-f", "{{.State.Running}}", name])
-    published = quiet(["docker", "port", name, f"{RAG_PORT}/tcp"]).stdout.split()
-    if state.returncode == 0 and (recreate or published[:1] != [f"127.0.0.1:{port}"]):
-        run(["docker", "rm", "-f", name])
-        state = quiet(["docker", "inspect", "-f", "{{.State.Running}}", name])
-    if state.returncode:
-        data = PROJECTS / project
-        for d in ("rag", "harnesses"):
-            (data / d).mkdir(parents=True, exist_ok=True)
-        run(["docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
-             "--label", f"pi-handoff.project={project}", "-p", f"127.0.0.1:{port}:{RAG_PORT}",
-             "-v", f"{data / 'rag'}:/data", "-v", f"{data / 'harnesses'}:/harness:ro", RAG_IMAGE])
-    elif state.stdout.strip() != "true":
-        run(["docker", "start", name])
-    for _ in range(40):
-        try:
-            urllib.request.urlopen(f"{host_url(project)}/v1/categories", timeout=2).close()
-            return
-        except OSError:
-            time.sleep(0.5)
-    sys.exit(f"rag 서버가 응답하지 않습니다: docker logs {name}")
-
-
-def up(project: str, rebuild: bool = False) -> None:
-    ensure_docker()
-    ensure_rag(project, recreate=ensure_image(rebuild))
-
-
-
-# ---- a project's rag server data ------------------------------------------------------------------
+# ---- a project's harnesses -------------------------------------------------------------------------
 
 def handoff(*args: str) -> None:
     """The handoff experiments repo (harness generation / export, GIR fixture)."""
@@ -152,25 +121,20 @@ def handoff(*args: str) -> None:
 
 
 def publish(project: str, workspace: Path) -> None:
-    """handoff export-harnesses into the project's harness dir (the server reads it on every request)."""
-    out = PROJECTS / project / "harnesses"
+    """handoff export-harnesses into the project's harness dir (the extension reads it for every instruction)."""
+    out = harness_dir(project)
     handoff("handoff", "export-harnesses", "--workspace", str(workspace.expanduser().resolve()), "--out", str(out),
             "--repo", project)
 
 
-def build(project: str) -> None:
-    """Harnesses from every session in the project's rag server, then publish them."""
+def build(project: str, memory: dict | None) -> None:
+    """Harnesses from every session agentmem holds for the project (its episode API), then publish them."""
+    if memory is None:
+        sys.exit("하네스를 만들 과거 기록이 없습니다: agentmem을 켜고 다시 실행하세요 (--memory-url)")
     workspace = PROJECTS / project / "workspace"
-    handoff("handoff", "build", "--workspace", str(workspace), "--rag-url", host_url(project), "--source", project)
+    scope = ["--rag-repo", memory["scope"]] if memory.get("scope") else []
+    handoff("handoff", "build", "--workspace", str(workspace), "--rag-url", memory["url"], *scope, "--source", project)
     publish(project, workspace)
-
-
-def ingest(project: str, files: list[Path]) -> None:
-    files = [f.expanduser().resolve() for f in files]
-    cmd = ["docker", "run", "--rm", "-v", f"{PROJECTS / project / 'rag'}:/data"]
-    for f in files:
-        cmd += ["-v", f"{f}:{f}:ro"]
-    run(cmd + ["--entrypoint", "python", RAG_IMAGE, "api/store.py", "ingest", "--db", "/data/episodes.db", *map(str, files)])
 
 
 # ---- pi --------------------------------------------------------------------------------------------
@@ -179,9 +143,9 @@ def scenario_gir() -> Path:
     """The `gir` project: GIR sessions + harnesses (from ../handoff) and a fresh GIR-shaped repo whose train.py
     records the GPU it was given."""
     session, workspace = HANDOFF_SRC / ".handoff" / "sessions" / "gir.jsonl", HANDOFF_SRC / ".handoff" / "gir-ws"
-    if not any((PROJECTS / "gir" / "harnesses").rglob("*.json")):
-        ingest("gir", [session])
+    if not any(harness_dir("gir").rglob("*.json")):
         publish("gir", workspace)
+        print(f"GIR 과거 에피소드를 보려면 agentmem에 {session}를 넣으세요 (agentmem.toml [[sources]]).", file=sys.stderr)
     repo = PROJECTS / "gir" / "repo"
     shutil.rmtree(repo, ignore_errors=True)
     handoff("python", "-c", f"from pathlib import Path; from handoff.eval.fixture import make_fixture_repo; "
@@ -231,11 +195,18 @@ def install(dev: bool = False) -> None:
     print(f"pi {pi_version()} + 하네스·문서·Spec 준비됨. 처음이면 pi 안에서 /login", file=sys.stderr)
 
 
-def register(project: str, workdir: Path) -> None:
-    """Record workdir -> the project's server, so plain `pi` there later finds it (extension: serverFor)."""
+def register(project: str, workdir: Path, memory: dict | None) -> None:
+    """Record workdir -> the project's harness dir and agentmem, so plain `pi` there later finds them (extension:
+    serverFor)."""
     data = json.loads(REGISTRY.read_text()) if REGISTRY.is_file() else {}
     entry = data.setdefault("projects", {}).setdefault(project, {"paths": []})
-    entry["url"] = f"{host_url(project)}/mcp"
+    entry.pop("url", None)  # a rag_db server per project, before harness files
+    entry["harnesses"] = str(harness_dir(project))
+    entry["state"] = str(PROJECTS / project / "harness_state")
+    if memory:
+        entry["memory"] = memory
+    else:
+        entry.pop("memory", None)
     if str(workdir) not in entry["paths"]:
         entry["paths"].append(str(workdir))
     REGISTRY.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
@@ -246,7 +217,8 @@ def main_pi(argv: list[str]) -> None:
     ap.add_argument("--project", help="프로젝트 이름 (기본: 작업 디렉터리 이름, 시나리오면 시나리오 이름)")
     ap.add_argument("--scenario", choices=("gir",), help="미리 준비된 테스트 프로젝트")
     ap.add_argument("--workdir", type=Path, help="pi가 작업할 디렉터리 (기본: 현재 디렉터리, 시나리오면 시나리오 저장소)")
-    ap.add_argument("--rebuild", action="store_true", help="rag 서버 이미지를 다시 빌드 (rag_db를 바꾼 뒤)")
+    ap.add_argument("--memory-url", help=f"agentmem 서버 (기본: HANDOFF_MEMORY_URL, 없으면 {MEMORY_URL})")
+    ap.add_argument("--memory-scope", help="agentmem 프로젝트 이름 (기본: 이 프로젝트와 같은 이름, agentmem에 하나뿐이면 그것)")
     ap.add_argument("--auto-approve", action="store_true",
                     help="적용 검사를 거친 하네스를 묻지 않고 적용 (UI 없는 -p 모드에서는 이게 없으면 작업 하네스가 있을 때 시작하지 않음)")
     ap.add_argument("--dev", action="store_true", help="개발 모드: 하네스 선택 단계와 절차 진행을 기계적으로 표시")
@@ -268,22 +240,30 @@ def main_pi(argv: list[str]) -> None:
 
     workdir = (args.workdir or Path.cwd()).expanduser().resolve()
     project = project_name(args.project or args.scenario or workdir.name)
-    up(project, args.rebuild)
+    harness_dir(project).mkdir(parents=True, exist_ok=True)
+    memory = memory_for(project, args.memory_url, args.memory_scope)
     if args.scenario == "gir":
         workdir = (args.workdir or scenario_gir()).expanduser().resolve()
-    register(project, workdir)
-    env = {**os.environ, "HANDOFF_SERVER_URL": f"{host_url(project)}/mcp", "HANDOFF_PROJECT": project}
+    register(project, workdir, memory)
+    env = {**os.environ, "HANDOFF_PROJECT": project, "HANDOFF_HARNESS_DIR": str(harness_dir(project)),
+           "HANDOFF_HARNESS_STATE": str(PROJECTS / project / "harness_state")}
+    env.pop("HANDOFF_MEMORY_URL", None), env.pop("HANDOFF_MEMORY_SCOPE", None)
+    if memory:
+        env["HANDOFF_MEMORY_URL"] = memory["url"]
+        if memory.get("scope"):
+            env["HANDOFF_MEMORY_SCOPE"] = memory["scope"]
     if args.auto_approve:
         env["HANDOFF_AUTO_APPROVE"] = "1"
     if args.dev:
         env["HANDOFF_MODE"] = "dev"
-    print(f"프로젝트: {project}  ({container(project)}, {env['HANDOFF_SERVER_URL']})  폴더: {workdir}", file=sys.stderr)
+    where = f"agentmem {memory['url']}" + (f" ({memory['scope']})" if memory and memory.get("scope") else "") if memory else "agentmem 없음"
+    print(f"프로젝트: {project}  (하네스 {harness_dir(project)}, {where})  폴더: {workdir}", file=sys.stderr)
     sys.exit(subprocess.run(["pi", *pi_args], cwd=workdir, env=env).returncode)
 
 
 def main() -> None:
     argv = sys.argv[1:]
-    sub = argv[0] if argv and argv[0] in ("install", "ingest", "build", "publish", "projects", "stop") else None
+    sub = argv[0] if argv and argv[0] in ("install", "build", "publish", "projects") else None
     if sub is None:
         return main_pi(argv)
     if sub == "install":
@@ -291,36 +271,28 @@ def main() -> None:
         ap.add_argument("--dev", action="store_true", help="타입 검사와 Python 테스트 의존성도 설치")
         return install(ap.parse_args(argv[1:]).dev)
     ap = argparse.ArgumentParser(prog=f"run.py {sub}")
-    ap.add_argument("--project", required=sub in ("ingest", "build", "publish"), help="프로젝트 이름")
-    if sub == "ingest":
-        ap.add_argument("files", nargs="+", type=Path, help="claude-code / omp 세션 JSONL")
+    ap.add_argument("--project", required=sub in ("build", "publish"), help="프로젝트 이름")
+    if sub == "build":
+        ap.add_argument("--memory-url", help=f"agentmem 서버 (기본: HANDOFF_MEMORY_URL, 없으면 {MEMORY_URL})")
+        ap.add_argument("--memory-scope", help="agentmem 프로젝트 이름")
     if sub == "publish":
         ap.add_argument("--workspace", type=Path, required=True, help="handoff 작업공간")
     a = ap.parse_args(argv[1:])
     project = project_name(a.project) if a.project else None
     if sub == "projects":
         names = {p.name for p in PROJECTS.glob("*/")} if PROJECTS.is_dir() else set()
-        running = set(quiet(["docker", "ps", "--filter", "label=pi-handoff.project", "--format",
-                             '{{.Label "pi-handoff.project"}}']).stdout.split())
         folders = json.loads(REGISTRY.read_text()).get("projects", {}) if REGISTRY.is_file() else {}
-        for name in sorted(names | running):
-            n = sum(1 for _ in (PROJECTS / name / "harnesses").rglob("*.json")) if (PROJECTS / name).is_dir() else 0
-            paths = ", ".join(folders.get(name, {}).get("paths", [])) or "-"
-            url = host_url(name) if (PROJECTS / name / "port").is_file() else "-"
-            print(f"{name:20} {'실행 중' if name in running else '정지':6} 하네스 {n}개  {url}  폴더: {paths}")
-    elif sub == "stop":
-        names = [container(project)] if project else quiet(
-            ["docker", "ps", "-q", "--filter", "label=pi-handoff.project"]).stdout.split()
-        if names:
-            run(["docker", "stop", *names])
+        for name in sorted(names | set(folders)):
+            n = sum(1 for _ in harness_dir(name).rglob("*.json")) if harness_dir(name).is_dir() else 0
+            entry = folders.get(name, {})
+            paths = ", ".join(entry.get("paths", [])) or "-"
+            mem = entry.get("memory") or {}
+            where = f"agentmem {mem['url']}" + (f" ({mem['scope']})" if mem.get("scope") else "") if mem else "agentmem 없음"
+            print(f"{name:20} 하네스 {n}개  {where}  폴더: {paths}")
+    elif sub == "build":
+        build(project, memory_for(project, a.memory_url, a.memory_scope))
     else:
-        up(project)
-        if sub == "ingest":
-            ingest(project, a.files)
-        elif sub == "build":
-            build(project)
-        else:
-            publish(project, a.workspace)
+        publish(project, a.workspace)
 
 
 if __name__ == "__main__":

@@ -9,8 +9,8 @@ flowchart TD
     G -- 예 --> L
 
     subgraph PREP["준비: input 이벤트"]
-        L["① 목록<br/>rag 서버 harness.list<br/>.extend(로컬 저장소 목록)<br/>같은 id는 로컬 하나만"] --> SEL["② pi 현재 모델로 작업 하네스 선택<br/>카테고리로 묶인 목록 · complete 1회"]
-        SEL --> GET["③ 하네스 받기<br/>rag 쪽: harness.get (지워진 id는 missing)<br/>로컬 쪽: 파일"]
+        L["① 목록<br/>프로젝트 하네스 폴더<br/>.extend(로컬 저장소 목록)<br/>같은 id는 로컬 하나만"] --> SEL["② pi 현재 모델로 작업 하네스 선택<br/>카테고리로 묶인 목록 · complete 1회"]
+        SEL --> GET["③ 하네스 받기<br/>프로젝트 쪽: 파일 (지워진 id는 missing)<br/>로컬 쪽: 파일"]
         GET --> HAS{"작업 하네스 있음?"}
         HAS -- 아니오 --> AW["②′ 작성 대기<br/>기존 하네스 최대 20개를 참고로 받아 둠"]
         HAS -- 예 --> ENV
@@ -35,7 +35,7 @@ flowchart TD
         SELQ -- "시작하지 않음" --> STOP
         SELQ -- "하네스 없이 진행" --> PASS
     end
-    L -. "rag 서버 오류" .-> LOCALONLY["로컬 목록만으로 계속"]
+    L -. "프로젝트 하네스 읽기 오류" .-> LOCALONLY["로컬 목록만으로 계속"]
     TASK -- "아니오: 작성 대기" --> SET
     AP -- 예 --> SET
     SELQ -- "이 하네스로 진행" --> SET
@@ -54,7 +54,7 @@ flowchart TD
         NUD -- 예 --> NADD["도구 결과 뒤에<br/>갱신 리마인더 덧붙임"] --> LLM
         NUD -- 아니오 --> LLM
         TC -- handoff_todo --> UPD["start / done+detail / skip+이유 / add(after) / view<br/>위젯 갱신, 카운터 초기화"] --> LLM
-        TC -- "handoff_episodes / handoff_details" --> LOOK["rag: 과거 에피소드 / 하네스 실행 디테일 조회 (선택)"] --> LLM
+        TC -- "handoff_episodes / handoff_details" --> LOOK["agentmem 과거 에피소드 / 하네스 실행 기록 조회 (선택)"] --> LLM
         TC -- handoff_ask --> ASK["사용자에게 질문<br/>UI 없으면 멈추고 질문을 남김"] --> LLM
         TC -- "없음: 마지막 응답" --> TE{"turn_end: 작성 안 함 또는 열린 TODO?<br/>질문으로 끝남 아님?<br/>지시당 최대 2번"}
         TE -- 예 --> FU["follow-up 리마인더<br/>같은 실행 계속"] --> LLM
@@ -72,7 +72,7 @@ flowchart TD
     VAR --> USE
     NEWC --> USE
     USE["로컬 하네스 사용 +1"] --> PUB{"사용 10회 &<br/>아직 안 올림?"}
-    PUB -- 예 --> PUBLISH["harness.publish (한 번)<br/>서버가 지워도 다시 안 올림"] --> DONE
+    PUB -- 예 --> PUBLISH["프로젝트 하네스로 올리기 (한 번)<br/>지워져도 다시 안 올림"] --> DONE
     PUB -- 아니오 --> DONE(["최종 답변 + '작업 종료' 출력"])
 
     DEV[["개발 모드 패널<br/>①~⑧ 단계와 소요 시간,<br/>도구 → 단계, TODO 갱신, 리마인더,<br/>종료 요약"]]

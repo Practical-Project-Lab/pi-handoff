@@ -1,7 +1,7 @@
 /**
- * Lookups on the rag server, for pi to use when it wants:
- *   handoff_episodes  past episodes of the project (search, or one by id)
- *   handoff_details   a harness's past run details (what each step did)
+ * Lookups, for pi to use when it wants:
+ *   handoff_episodes  past episodes of the project (agentmem: search, or one by id)
+ *   handoff_details   a harness's past run details (the project's run records)
  */
 
 import { Type } from "typebox";
@@ -15,7 +15,7 @@ export function registerLookupTools(s: Session): void {
 	s.pi.registerTool({
 		name: "handoff_episodes",
 		label: "Handoff Episodes",
-		description: "Look at this project's past episodes (a user instruction and the steps the agent took) on the rag server: query = search, id = one episode.",
+		description: "Look at this project's past episodes (a user instruction and the steps the agent took) (from agentmem): query = search, id = one episode.",
 		promptSnippet: "Look up past episodes of this project",
 		parameters: Type.Object({ query: Type.Optional(Type.String()), id: Type.Optional(Type.String()) }),
 		async execute(_toolCallId, params, signal) {
@@ -32,7 +32,7 @@ export function registerLookupTools(s: Session): void {
 				const eps = await applied.rag.search(params.query, 5, signal);
 				return reply(eps.map((e) => `- ${e.id} 사용자: ${e.request.replace(/\s+/g, " ").slice(0, 200)}\n  단계: ${stepSequence(e.agent, e.calls).join(" → ")}`).join("\n") || "결과 없음");
 			} catch (e) {
-				return reply(`rag 서버 오류: ${(e as Error).message}`);
+				return reply(`조회 오류: ${(e as Error).message}`);
 			}
 		},
 	});
@@ -40,7 +40,7 @@ export function registerLookupTools(s: Session): void {
 	s.pi.registerTool({
 		name: "handoff_details",
 		label: "Handoff Details",
-		description: "Look at a harness's past run details on the rag server: the instruction of each run and what each step did.",
+		description: "Look at a harness's past run details: the instruction of each run and what each step did.",
 		promptSnippet: "Look up what a handoff harness's steps did in past runs",
 		parameters: Type.Object({ harness_id: Type.String(), limit: Type.Optional(Type.Number()) }),
 		async execute(_toolCallId, params, signal) {
@@ -53,7 +53,7 @@ export function registerLookupTools(s: Session): void {
 				);
 				return reply(lines.join("\n") || "실행 기록 없음");
 			} catch (e) {
-				return reply(`rag 서버 오류: ${(e as Error).message}`);
+				return reply(`조회 오류: ${(e as Error).message}`);
 			}
 		},
 	});

@@ -1,18 +1,17 @@
 /**
  * Before pi starts on an instruction: the harnesses for it.
  *
- *   ① rag harness.list .extend( local list )   ② pick task harnesses   ③ fetch them
+ *   ① project harnesses .extend( local list )   ② pick task harnesses   ③ fetch them
  *   ②′ none fits: pi authors one (tools/harness.ts); the existing task harnesses are its reference
  *   ④ applicability check: environment, instruction; rules the instruction contradicts are decided here
  */
 
 import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { categoryOf, type Harness } from "../harness/format.ts";
-import { type Server, localStore, scope } from "../project.ts";
+import { clientFor, type Server, localStore, scope } from "../project.ts";
 import { HarnessTodo } from "../run/todo.ts";
 import type { Applied, Session } from "../session.ts";
 import { candidates, fetchHarnesses, type Origin } from "../storage/catalog.ts";
-import { ragClient } from "../storage/rag.ts";
 import { checkEnvironment, checkInstruction } from "./check.ts";
 import { selectTasks } from "./select.ts";
 
@@ -22,13 +21,13 @@ export async function prepare(s: Session, ctx: ExtensionContext, instruction: st
 	const dev = s.dev;
 	let t = Date.now();
 	const ms = () => `${Date.now() - t}ms${((t = Date.now()), "")}`;
-	const rag = ragClient(server.url);
+	const rag = clientFor(server);
 	const local = localStore(server.project);
 
 	const { list, ragError } = await candidates(rag, local, scope(), ctx.signal);
-	if (ragError) s.print(ctx, [`rag 서버 목록을 받지 못해 로컬 하네스만 씁니다: ${ragError}`], "warning");
+	if (ragError) s.print(ctx, [`프로젝트 하네스를 읽지 못해 로컬 하네스만 씁니다: ${ragError}`], "warning");
 	const count = (o: Origin, sc?: string) => list.filter((c) => c.origin === o && (!sc || c.scope === sc)).length;
-	dev?.stage(`① 목록: rag ${count("rag")}개 (전역 ${count("rag", "global")})${ragError ? " ✗ 오류" : ""} + 로컬 ${count("local")}개 → ${list.length}개 · ${ms()}`);
+	dev?.stage(`① 목록: 프로젝트 ${count("rag")}개 (전역 ${count("rag", "global")})${ragError ? " ✗ 오류" : ""} + 로컬 ${count("local")}개 → ${list.length}개 · ${ms()}`);
 
 	const tasks = list.filter((c) => c.scope === "task");
 	const picked = await selectTasks(ctx, instruction, tasks);
@@ -40,11 +39,11 @@ export async function prepare(s: Session, ctx: ExtensionContext, instruction: st
 
 	const chosen = [...list.filter((c) => c.scope === "global"), ...picked.ids.flatMap((id) => tasks.find((c) => c.id === id) ?? [])];
 	const got = await fetchHarnesses(chosen, rag, local, ctx.signal);
-	if (got.ragError) s.print(ctx, [`rag 서버에서 하네스를 받지 못했습니다: ${got.ragError}`], "warning");
+	if (got.ragError) s.print(ctx, [`프로젝트 하네스를 읽지 못했습니다: ${got.ragError}`], "warning");
 	const origin = new Map<Harness, Origin | "new">(got.harnesses.map((x) => [x.harness, x.origin]));
 	const harnesses = got.harnesses.map((x) => x.harness);
 	const described = harnesses.map((h) => `${h.name} v${h.version} [${origin.get(h)}] (단계 ${h.procedure.length}, 규칙 ${h.rules.filter((r) => r.active !== false).length}/${h.rules.length})`);
-	dev?.stage(`③ 하네스: ${described.join(", ") || "없음"}${got.missing.length ? ` / 서버에서 지워짐: ${got.missing.join(", ")}` : ""} · ${ms()}`);
+	dev?.stage(`③ 하네스: ${described.join(", ") || "없음"}${got.missing.length ? ` / 프로젝트에서 지워짐: ${got.missing.join(", ")}` : ""} · ${ms()}`);
 
 	const awaiting = !harnesses.some((h) => h.scope === "task");
 	const reference = awaiting ? (await fetchHarnesses(tasks.slice(0, REFERENCE_MAX), rag, local, ctx.signal)).harnesses.map((x) => x.harness) : [];

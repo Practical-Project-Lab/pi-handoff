@@ -4,7 +4,7 @@
 
 | 기능 | 입력과 처리 | 결과 |
 |---|---|---|
-| 하네스 | 지시 → RAG·로컬 목록 → 선택·적용 검사 → TODO | 재사용할 작업 절차·규칙, 실행별 디테일 |
+| 하네스 | 지시 → 프로젝트·로컬 목록 → 선택·적용 검사 → TODO | 재사용할 작업 절차·규칙, 실행별 디테일 |
 | 문서 | 코드·명시한 Spec·테스트·Git → T3 입력 → 현재 Agent의 작성 → 출처 검사 | `docs/handoff/handoff-<id>/document.md`와 근거·검토 결과 |
 | Spec | 사용자 발화·실제 수정·테스트 → 수정안 → 인용 검증 → 사람 승인 → 적용 | 팀 공용 `spec/*.md`, `_log.jsonl`, `_status.json` |
 
@@ -22,7 +22,7 @@ pi
 
 설치 명령이 통합 저장소의 `.venv`를 만들고 문서 패키지를 설치한다. 두 기능은 그 Python을 기본으로 쓴다. 직접 설치한 Python으로 바꾸려면 `DOCUMENT_AGENT_PYTHON`·`SPEC_PYTHON`을 각각 지정한다. 문서용 인터프리터에는 `modules/document` 패키지가 설치돼 있어야 한다. 대상 프로젝트의 `PYTHONPATH`에 의존하지 않는다.
 
-프로젝트 하네스 RAG 서버도 띄우고 등록하려면 프로젝트에서 `python3 <통합 저장소>/run.py`를 실행한다. RAG 연결이 없는 폴더에서도 문서·Spec 도구는 사용할 수 있다. 이전 Document 어댑터나 Spec 플러그인을 별도로 로드하지 않는다.
+프로젝트 하네스 폴더와 agentmem을 등록하려면 프로젝트에서 `python3 <통합 저장소>/run.py`를 실행한다. 등록하지 않은 폴더에서도 문서·Spec 도구는 사용할 수 있다. 이전 Document 어댑터나 Spec 플러그인을 별도로 로드하지 않는다.
 
 ## 문서 작성
 
@@ -82,15 +82,15 @@ src/order.py의 주문 생성 흐름을 문서로 남겨줘.
 
 `/doc`·`/spec`은 명시적인 기능 명령이다. 이전 하네스 상태를 초기화하고, `/doc`·`/spec sync`는 확장 출처 입력으로 정상 시작 훅을 거쳐 **새 시스템 프롬프트**를 만든다. 준비 자료는 별도 custom-message로 전달하며 사용자 요구 근거와 구분한다. 각 시작 훅은 이전 프롬프트에 지침을 추가한다.
 
-## RAG·이력 계약
+## 하네스·이력 연결
 
 | 연결 | 기본값 | 주의 |
 |---|---|---|
-| 하네스 RAG | 프로젝트별 rag_db | `harness.list/get`, `/v1/search`, `/v1/episodes` |
+| 하네스 | 프로젝트 하네스 폴더 (파일) | 서버 없음. 과거 에피소드는 agentmem `/v1/search`, `/v1/episodes` (`HANDOFF_MEMORY_URL`) |
 | 문서 이력 | 없음 | agentmem을 쓰려면 `DOCUMENT_AGENTMEM_URL`, `DOCUMENT_MEMORY_SCOPE`, `DOCUMENT_REPO_ID`를 명시. `memory_status/search/episode/file` 계약. scope는 agentmem 프로젝트 이름 |
 | Spec 과거 결정 | `SPEC_DB_BACKEND=none` | `agentmem`(권장): `SPEC_DB_URL`, `SPEC_DB_SCOPE`. `memory_ask`가 판정·검증한 결정만 받고 없으면 비운다. `sqlite`: `SPEC_DB_PATH`, 검증 안 된 키워드 후보. 이력 서버 실패는 조회를 막지 않고 생략을 알린다 |
 
-같은 URL이나 DB라는 이유로 서로 다른 API를 연결하지 않는다. 기존 rag_db 코드는 수정하지 않았다. 하네스 서버의 `publish/record_run/runs`는 rag_db PR #18부터 구현돼 있다. 그 이전 서버에서는 실패를 출력하고 계속한다.
+세 연결은 같은 agentmem을 가리킬 수 있지만 각자 설정한다. 하나의 설정을 다른 기능에 자동으로 쓰지 않는다.
 
 문서 엔진 시작 실패는 경고와 함께 해당 기능을 사용할 수 없다고 알리며 하네스·Spec 등록은 유지한다. 문서 준비·검사·통신 실패는 Pi의 도구 실패로 전달하고 성공으로 기록하지 않는다.
 

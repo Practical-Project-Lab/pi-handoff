@@ -94,9 +94,9 @@ export class Session {
 			if (o === "new") return `${cat} · 이번에 pi가 작성`;
 			if (o === "local") {
 				const u = applied.local.usage(h.id);
-				return `${cat} · 로컬 (사용 ${u.uses}회${u.published ? ", rag에 올림" : ""})`;
+				return `${cat} · 로컬 (사용 ${u.uses}회${u.published ? ", 프로젝트에 올림" : ""})`;
 			}
-			return `${cat} · rag`;
+			return `${cat} · 프로젝트`;
 		};
 	}
 

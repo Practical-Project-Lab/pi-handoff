@@ -6,14 +6,15 @@
 extension/
   index.ts              진입점: 훅, 도구, 명령 등록
   session.ts            상태(설정, 지금 지시의 Applied)와 출력·진행 확인
-  project.ts            프로젝트, rag 서버 주소, 로컬 저장소 위치
+  project.ts            프로젝트, 하네스 폴더, agentmem 주소, 로컬 저장소 위치
   model.ts              pi 현재 모델 호출 (JSON 응답)
   harness/
     format.ts           하네스 형식 타입, 카테고리, 구조 비교
     steps.ts            단계 종류 카탈로그, 도구 호출 분류
     author.ts           handoff_harness create/revise 입력 → 하네스, 파생 하네스
   storage/
-    rag.ts              rag 서버 클라이언트 (MCP + REST)
+    harnesses.ts        프로젝트 하네스 파일: 목록, 읽기, 올리기, 실행 기록
+    rag.ts              하네스 파일 + agentmem(REST) 클라이언트
     local.ts            로컬 하네스 저장소, 사용 횟수
     catalog.ts          목록 합치기, 하네스 받기, 사용 기록과 업로드
   pipeline/
@@ -39,7 +40,9 @@ tests/
   storage.test.ts       목록 합치기, 받기, 업로드
   author.test.ts        하네스 작성 검증
   finalize.test.ts      디테일 기록, 분류 유지, 재분류, 사용 횟수
-  support/mock-rag.ts   목 rag 서버
+  project-store.test.ts 하네스 파일 규칙, agentmem 요청
+  project.test.ts       프로젝트 찾기 (등록 폴더, 환경 변수)
+  support/mock-project.ts  임시 하네스 폴더 + 목 agentmem
 config/models.json      pi 모델 목록
 run.py                  설치·실행 도구
 modules/
@@ -57,7 +60,7 @@ DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapte
 .venv/bin/python -m pytest modules/spec/tests -q
 ```
 
-- 테스트는 목 rag 서버(`tests/support/mock-rag.ts`)를 띄워 실제 HTTP로 호출한다. 목 서버는 rag_db에 구현된 `harness.list`·`harness.get`·`/v1/search`·`/v1/episodes/{id}`와 `harness.publish`·`harness.record_run`·`harness.runs`를 구현한다.
+- 테스트는 임시 폴더에 프로젝트 하네스를 두고(`tests/support/mock-project.ts`), 과거 에피소드는 목 agentmem(`/v1/search`, `/v1/episodes/{id}`)을 실제 HTTP로 부른다. `down`이면 하네스 폴더를 읽을 수 없게 하고 agentmem은 503을 돌려준다.
 - 모델 호출이 필요한 판단(재분류)은 테스트에서 고정된 답으로 대신한다.
 - 확장 코드를 고치면 다음 `pi` 실행에 반영된다(`extension/`이 심볼릭 링크로 연결돼 있다).
 - Python 엔진과 통합 승인 테스트는 실제 Python 프로세스를 사용한다. 모델을 대역으로 쓰는 단위 테스트와 실제 Pi·모델 실행 검증은 구분한다.
@@ -68,7 +71,7 @@ DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapte
 `HANDOFF_MODE=dev pi -p "…"`처럼 UI가 없으면 stderr에 나온다. 맞는 하네스가 없어 pi가 작성한 예:
 
 ```
-[handoff-dev] ① 목록: rag 0개 (전역 0) + 로컬 0개 → 0개 · 11ms
+[handoff-dev] ① 목록: 프로젝트 0개 (전역 0) + 로컬 0개 → 0개 · 11ms
 [handoff-dev] ② 선택 (gpt-6-luna): 없음 — 작업 하네스 없음 · 0ms
 [handoff-dev] ②′ 맞는 하네스 없음 → pi가 handoff_harness로 작성 (참고 하네스 0개, 카테고리 0개)
 [handoff] [작업] 프로젝트 테스트 실행 및 결과 보고 · 카테고리 검증 (새)
@@ -91,7 +94,7 @@ DOCUMENT_TEST_PYTHON="$PWD/.venv/bin/python" node --test modules/document/adapte
 
 | 번호 | 단계 |
 |---|---|
-| ① | 목록 (rag 수, 로컬 수) |
+| ① | 목록 (프로젝트 수, 로컬 수) |
 | ② / ②′ | 선택 결과와 이유 / 작성 대기 |
 | ③ | 받은 하네스 (버전, 단계 수, 활성 규칙 수, 지워진 id) |
 | ④ | 적용 검사: 환경, 지시 |
